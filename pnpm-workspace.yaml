@@ -1,0 +1,6 @@
+packages:
+    - "packages/*"
+
+# Electron downloads its binary in an install script
+allowBuilds:
+  electron: true

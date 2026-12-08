@@ -1,0 +1,728 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+
+import { evaluateAlerts } from "./alert-rules.ts";
+import type { AlertDecision, LimitAlertInput, LimitAlertState } from "./alert-rules.ts";
+import { getIsLoginExpired, readClaudeCodeAccount, readClaudeCodeLogin } from "./credentials.ts";
+import type { ClaudeCodeLogin } from "./credentials.ts";
+import { GLOBAL_ACCOUNT, HistoryStore } from "./history-store.ts";
+import type { PercentPoint } from "./history-store.ts";
+import { DataSource, getAlertSettings, mergeSettings } from "./settings.ts";
+import type { Settings } from "./settings.ts";
+import { mergeStatusLine, parseStatusLineLimits } from "./status-line-input.ts";
+import type { StatusLineLimit } from "./status-line-input.ts";
+import { LimitKind, StaleReason } from "./types.ts";
+import type { Account, LimitReading, LimitView, StaleReasonValue, UsageReading, UsageView } from "./types.ts";
+import { FetchOutcome, fetchOAuthUsage } from "./usage-client.ts";
+import type { FetchResult } from "./usage-client.ts";
+import { createSessionState, measureSession } from "./session-measure.ts";
+import type { SessionRise, SessionState } from "./session-measure.ts";
+import { formatSessionContext, formatStatusLine, formatUsageLine } from "./usage-line.ts";
+import type { WebFetchResult, WebUsageSource } from "./web-source.ts";
+
+const MINUTE = 60 * 1000;
+const ACTIVE_POLL_INTERVAL = 5 * MINUTE;
+const IDLE_POLL_INTERVAL = 15 * MINUTE;
+const MAX_BACKOFF = 30 * MINUTE;
+const CLAUDE_CODE_ACTIVE_WINDOW = 10 * MINUTE;
+const USAGE_CHANGE_ACTIVE_WINDOW = 60 * MINUTE;
+const CHAT_TASK_WINDOW = 10 * MINUTE;
+const HEARTBEAT_INTERVAL = 30 * 1000;
+const PRUNE_INTERVAL = 24 * 60 * MINUTE;
+const STATUS_LINE_SAVE_GAP = MINUTE;
+const VIEW_VERSION = 1;
+const SUBAGENT_WARNING_LEVEL = 75;
+
+// A heartbeat gap this long means the computer slept
+const WAKE_GAP = 3 * HEARTBEAT_INTERVAL;
+
+export type UsageListener = (view: UsageView) => void;
+
+export type StatusLineResult = {
+    isShown: boolean | null;
+    line: string | null;
+};
+
+export type ChatAlert = {
+    decision: AlertDecision;
+    view: UsageView;
+};
+
+// Fetches, stores, & serves usage; the only part of the app that reads Claude Code's token
+export class UsageCore {
+    private dataDir: string;
+    private store: HistoryStore;
+    private settings: Settings;
+    private listeners: UsageListener[] = [];
+
+    public constructor(dataDir: string) {
+        this.dataDir = dataDir;
+        this.store = new HistoryStore(path.join(dataDir, "history.sqlite"));
+        this.settings = mergeSettings(this.store.getSettingValues(GLOBAL_ACCOUNT));
+    }
+
+    // ********** Accounts **********
+
+    private account: Account | null = null;
+
+    public getAccount(): Account | null {
+        return this.account;
+    }
+
+    // Without a matching .claude.json, fall back to the organization in the login so readings still have an owner
+    private async resolveAccount(login: ClaudeCodeLogin): Promise<Account> {
+        let account: Account | null = await readClaudeCodeAccount(login);
+
+        if (account == null) {
+            account = {
+                accountID: login.organizationID ?? "default",
+                email: null,
+                plan: login.subscriptionType,
+                rateLimitTier: login.rateLimitTier,
+                organizationID: login.organizationID,
+                organizationName: null
+            };
+        }
+
+        if (this.account != null && this.account.accountID != account.accountID) {
+            this.latest = this.store.getLatestReading(account.accountID);
+        }
+
+        this.store.saveAccount(account, Date.now());
+        this.account = account;
+        return account;
+    }
+
+    // ********** Readings **********
+
+    private latest: UsageReading | null = null;
+    private lastCheckAt: number | null = null;
+    private lastUsageChangeAt: number | null = null;
+    private staleReason: StaleReasonValue = StaleReason.None;
+
+    public getLatestReading(): UsageReading | null {
+        return this.latest;
+    }
+
+    private getHasUsageChanged(next: UsageReading): boolean {
+        let hasChanged: boolean = this.latest == null || this.latest.limits.length != next.limits.length;
+
+        if (!hasChanged && this.latest != null) {
+            for (let i = 0; i < next.limits.length; i++) {
+                let previous: LimitReading | undefined = this.latest.limits.find((limit) => {
+                    return limit.key == next.limits[i]!.key;
+                });
+
+                if (previous == null || previous.percent != next.limits[i]!.percent) {
+                    hasChanged = true;
+                }
+            }
+        }
+
+        return hasChanged;
+    }
+
+    private applyReading(accountID: string, reading: UsageReading): void {
+        if (this.getHasUsageChanged(reading)) {
+            this.lastUsageChangeAt = reading.takenAt;
+        }
+
+        this.store.saveReading(accountID, reading);
+        this.store.saveLatestReading(accountID, reading);
+        this.latest = reading;
+        this.lastCheckAt = reading.takenAt;
+        this.staleReason = StaleReason.None;
+    }
+
+    // Takes the stdin JSON Claude Code gives the status line; it costs no request, so it eases polling
+    public applyStatusLine(payload: unknown): StatusLineResult {
+        let now: number = Date.now();
+        let pushed: StatusLineLimit[] = parseStatusLineLimits(payload);
+
+        this.lastClaudeCodeActivityAt = now;
+
+        if (pushed.length > 0 && this.account != null) {
+            let merged: UsageReading = mergeStatusLine(this.latest, pushed, now);
+            let isWorthSaving: boolean = this.getHasUsageChanged(merged) || this.lastCheckAt == null
+                || (now - this.lastCheckAt) >= STATUS_LINE_SAVE_GAP;
+
+            if (isWorthSaving) {
+                this.applyReading(this.account.accountID, merged);
+                this.publish();
+            }
+        }
+
+        return this.getStatusLine();
+    }
+
+    // ********** Polling **********
+
+    private pollTimer: NodeJS.Timeout | null = null;
+    private heartbeatTimer: NodeJS.Timeout | null = null;
+    private lastHeartbeatAt: number = 0;
+    private backoff: number = 0;
+    private backoffUntil: number = 0;
+    private webSource: WebUsageSource | null = null;
+    private isPolling: boolean = false;
+    private lastClaudeCodeActivityAt: number | null = null;
+    private lastPruneAt: number = 0;
+
+    // The tray app supplies the claude.ai sign-in; headless runs have none
+    public setWebSource(source: WebUsageSource | null): void {
+        this.webSource = source;
+    }
+
+    // Hooks call this so the core polls faster while Claude Code is in use
+    public markClaudeCodeActivity(): void {
+        this.lastClaudeCodeActivityAt = Date.now();
+    }
+
+    private getIsClaudeInUse(now: number): boolean {
+        let isCodeActive: boolean = this.lastClaudeCodeActivityAt != null
+            && (now - this.lastClaudeCodeActivityAt) < CLAUDE_CODE_ACTIVE_WINDOW;
+        let hasRecentChange: boolean = this.lastUsageChangeAt != null
+            && (now - this.lastUsageChangeAt) < USAGE_CHANGE_ACTIVE_WINDOW;
+
+        return isCodeActive || hasRecentChange;
+    }
+
+    private getPollInterval(now: number): number {
+        let interval: number = IDLE_POLL_INTERVAL;
+
+        if (this.getIsClaudeInUse(now)) {
+            interval = ACTIVE_POLL_INTERVAL;
+        }
+
+        // Without a sign-in to fall back on, a 429 slows every poll
+        if (this.webSource == null || !this.webSource.getIsSignedIn()) {
+            interval = Math.max(interval, this.backoff);
+        }
+
+        return interval;
+    }
+
+    // On a 429, wait as long as the server asks, or double the wait up to 30 minutes
+    private applyBackoff(result: FetchResult, now: number): void {
+        let wait: number = Math.min(Math.max(this.backoff * 2, ACTIVE_POLL_INTERVAL * 2), MAX_BACKOFF);
+
+        if (result.retryAfter != null) {
+            wait = Math.min(Math.max(result.retryAfter * 1000, ACTIVE_POLL_INTERVAL), MAX_BACKOFF);
+        }
+
+        this.backoff = wait;
+        this.backoffUntil = now + wait;
+    }
+
+    private getStaleReasonFor(result: FetchResult): StaleReasonValue {
+        let reason: StaleReasonValue = StaleReason.Offline;
+
+        switch (result.outcome) {
+            case FetchOutcome.Ok:
+                reason = StaleReason.None;
+                break;
+
+            case FetchOutcome.RateLimited:
+                reason = StaleReason.RateLimited;
+                break;
+
+            case FetchOutcome.Unauthorized:
+                reason = StaleReason.LoginExpired;
+                break;
+
+            case FetchOutcome.FormatChanged:
+                reason = StaleReason.FormatChanged;
+                break;
+        }
+
+        return reason;
+    }
+
+    // Returns why Claude Code's login gave no numbers, or None when it did
+    private async pollClaudeCode(now: number): Promise<StaleReasonValue> {
+        let login: ClaudeCodeLogin | null = await readClaudeCodeLogin();
+        let reason: StaleReasonValue = StaleReason.NoLogin;
+
+        if (login != null && getIsLoginExpired(login, now)) {
+            reason = StaleReason.LoginExpired;
+        }
+        else if (login != null && now < this.backoffUntil) {
+            reason = StaleReason.RateLimited;
+        }
+        else if (login != null) {
+            let account: Account = await this.resolveAccount(login);
+            let result: FetchResult = await fetchOAuthUsage(login.accessToken, path.join(this.dataDir, "debug"));
+
+            reason = this.getStaleReasonFor(result);
+
+            if (result.outcome == FetchOutcome.Ok) {
+                this.backoff = 0;
+                this.applyReading(account.accountID, result.reading!);
+            }
+            else if (result.outcome == FetchOutcome.RateLimited) {
+                this.applyBackoff(result, now);
+            }
+        }
+
+        return reason;
+    }
+
+    // The claude.ai sign-in covers a missing, expired, or rate-limited Claude Code login
+    private getShouldUseWeb(claudeCodeReason: StaleReasonValue): boolean {
+        let isSignedIn: boolean = this.webSource != null && this.webSource.getIsSignedIn();
+        let needsFallback: boolean = claudeCodeReason == StaleReason.NoLogin
+            || claudeCodeReason == StaleReason.LoginExpired || claudeCodeReason == StaleReason.RateLimited;
+
+        return isSignedIn && needsFallback;
+    }
+
+    private async pollWeb(): Promise<StaleReasonValue> {
+        let web: WebFetchResult = await this.webSource!.fetchUsage(path.join(this.dataDir, "debug"));
+        let reason: StaleReasonValue = this.getStaleReasonFor(web.result);
+
+        if (web.account != null) {
+            this.store.saveAccount(web.account, Date.now());
+        }
+
+        if (web.result.outcome == FetchOutcome.Ok) {
+            let account: Account | null = this.account ?? web.account;
+
+            // Readings go to the Claude Code account when there is one; v1 shows a single account
+            if (account != null) {
+                this.account = account;
+                this.applyReading(account.accountID, web.result.reading!);
+            }
+        }
+
+        return reason;
+    }
+
+    // Never refreshes the token: an expired login just marks the numbers stale until Claude Code renews it
+    private async pollOnce(): Promise<void> {
+        let now: number = Date.now();
+        let reason: StaleReasonValue = StaleReason.NoLogin;
+
+        if (this.settings.dataSource != DataSource.SignInOnly) {
+            reason = await this.pollClaudeCode(now);
+        }
+
+        if (this.settings.dataSource == DataSource.SignInOnly || this.getShouldUseWeb(reason)) {
+            if (this.webSource != null && this.webSource.getIsSignedIn()) {
+                reason = await this.pollWeb();
+            }
+        }
+
+        this.staleReason = reason;
+
+        if ((now - this.lastPruneAt) >= PRUNE_INTERVAL) {
+            this.store.pruneHistory(now);
+            this.lastPruneAt = now;
+        }
+    }
+
+    private schedulePoll(delay: number): void {
+        if (this.pollTimer != null) {
+            clearTimeout(this.pollTimer);
+        }
+
+        this.pollTimer = setTimeout(() => this.pollNow(), delay);
+    }
+
+    // Polls right away unless a poll is already running; a 429 backoff only skips the Claude Code login
+    public async pollNow(): Promise<void> {
+        if (!this.isPolling) {
+            this.isPolling = true;
+
+            try {
+                await this.pollOnce();
+            }
+            catch (error) {
+                console.error(`UsageCore: Poll failed: ${(error as Error).message}`);
+            }
+            finally {
+                this.isPolling = false;
+            }
+
+            this.publish();
+        }
+
+        this.schedulePoll(this.getPollInterval(Date.now()));
+    }
+
+    // Electron calls this from powerMonitor; headless runs notice the heartbeat gap instead
+    public onWake(): void {
+        this.pollNow();
+    }
+
+    private onHeartbeat(): void {
+        let now: number = Date.now();
+
+        if (this.lastHeartbeatAt > 0 && (now - this.lastHeartbeatAt) > WAKE_GAP) {
+            this.onWake();
+        }
+
+        this.lastHeartbeatAt = now;
+    }
+
+    // ********** Alerts **********
+
+    private getIsLimitShown(limit: LimitReading): boolean {
+        let isFable: boolean = limit.kind == LimitKind.WeeklyScoped && limit.scopeModel != null
+            && limit.scopeModel.toLowerCase() == "fable";
+
+        return !isFable || this.settings.isFableShown;
+    }
+
+    // Rise since the window's lowest point in the last 10 minutes, ignoring anything a jump line already covered
+    private getChatRise(accountID: string, limit: LimitReading, state: LimitAlertState | undefined,
+                        now: number): number {
+        let since: number = now - CHAT_TASK_WINDOW;
+
+        if (state != null && state.lastJumpAt != null) {
+            since = Math.max(since, state.lastJumpAt);
+        }
+
+        let points: PercentPoint[] = this.store.getLimitHistory(accountID, limit.key, since);
+        let lowest: number = limit.percent;
+
+        for (let i = 0; i < points.length; i++) {
+            lowest = Math.min(lowest, points[i]!.percent);
+        }
+
+        return limit.percent - lowest;
+    }
+
+    // Desktop chat asks after every response; returns whether the rules call for a usage line this time
+    public takeChatAlert(): ChatAlert | null {
+        let alert: ChatAlert | null = null;
+
+        if (this.latest != null && this.account != null) {
+            let accountID: string = this.account.accountID;
+            let now: number = Date.now();
+            let states: Map<string, LimitAlertState> = this.store.getAlertStates(accountID);
+            let inputs: LimitAlertInput[] = [];
+
+            for (let i = 0; i < this.latest.limits.length; i++) {
+                let limit: LimitReading = this.latest.limits[i]!;
+
+                if (this.getIsLimitShown(limit)) {
+                    let rise: number = this.getChatRise(accountID, limit, states.get(limit.key), now);
+
+                    inputs.push({
+                        key: limit.key,
+                        percent: limit.percent,
+                        resetsAt: limit.resetsAt,
+                        jumpRise: rise,
+                        quickNoteRise: rise
+                    });
+                }
+            }
+
+            let decision: AlertDecision = evaluateAlerts(inputs, states, getAlertSettings(this.settings), now);
+
+            for (let i = 0; i < decision.results.length; i++) {
+                this.store.saveAlertState(accountID, decision.results[i]!.key, decision.results[i]!.state);
+            }
+
+            alert = { decision: decision, view: this.getView() };
+        }
+
+        return alert;
+    }
+
+    // ********** Claude Code **********
+
+    private getShownLimits(): LimitReading[] {
+        let limits: LimitReading[] = [];
+
+        if (this.latest != null) {
+            limits = this.latest.limits.filter((limit) => this.getIsLimitShown(limit));
+        }
+
+        return limits;
+    }
+
+    // Null means no choice was made yet: the status line script then defers to an existing status line
+    public getStatusLine(): StatusLineResult {
+        let now: number = Date.now();
+        let line: string | null = null;
+
+        if (this.latest != null) {
+            line = formatStatusLine(this.getShownLimits(), this.getStaleReason(now) != StaleReason.None,
+                                    this.lastCheckAt, now);
+        }
+
+        return { isShown: this.settings.isStatusLineShown, line: line };
+    }
+
+    // Records where each limit stood when the session started; a resumed session keeps its first starting point
+    public startClaudeCodeSession(sessionID: string, hasOtherStatusLine: boolean): string | null {
+        let now: number = Date.now();
+        let context: string | null = null;
+        let isStatusLineHidden: boolean = hasOtherStatusLine && this.settings.isStatusLineShown !== true;
+
+        this.lastClaudeCodeActivityAt = now;
+
+        if (this.account != null && this.latest != null) {
+            if (this.store.getSession(sessionID) == null) {
+                let state: SessionState = createSessionState(sessionID, this.account.accountID,
+                                                             this.latest.limits, now);
+                this.store.saveSession(state, now);
+            }
+
+            context = formatSessionContext(this.getShownLimits(), isStatusLineHidden, now);
+        }
+
+        return context;
+    }
+
+    // Shown after each reply in Claude Code when the rules call for it, measured since the session started
+    public finishClaudeCodeTurn(sessionID: string): string | null {
+        let now: number = Date.now();
+        let state: SessionState | null = this.store.getSession(sessionID);
+        let message: string | null = null;
+
+        this.lastClaudeCodeActivityAt = now;
+
+        if (state != null && this.account != null && this.latest != null) {
+            let limits: LimitReading[] = this.getShownLimits();
+            let sessionRises: SessionRise[] = measureSession(state, limits, this.settings.jumpSize,
+                                                             this.settings.quickNoteSize);
+            let alertStates: Map<string, LimitAlertState> = this.store.getAlertStates(this.account.accountID);
+            let inputs: LimitAlertInput[] = [];
+
+            for (let i = 0; i < limits.length; i++) {
+                inputs.push({
+                    key: limits[i]!.key,
+                    percent: limits[i]!.percent,
+                    resetsAt: limits[i]!.resetsAt,
+                    jumpRise: sessionRises[i]!.jumpRise,
+                    quickNoteRise: sessionRises[i]!.quickNoteRise
+                });
+            }
+
+            let decision: AlertDecision = evaluateAlerts(inputs, alertStates, getAlertSettings(this.settings), now);
+            let isLineDue: boolean = this.settings.isClaudeCodeLineEnabled && decision.shouldShow;
+
+            for (let i = 0; i < decision.results.length; i++) {
+                this.store.saveAlertState(this.account.accountID, decision.results[i]!.key,
+                                          decision.results[i]!.state);
+            }
+
+            // The user hears about a subagent warning even when the usage line itself is off
+            if (isLineDue || state.pendingWarning != null) {
+                message = formatUsageLine({
+                    limits: limits,
+                    decision: decision,
+                    warning: state.pendingWarning,
+                    lastCheckAt: this.lastCheckAt,
+                    isStale: this.getStaleReason(now) != StaleReason.None,
+                    now: now
+                });
+            }
+
+            state.pendingWarning = null;
+            this.store.saveSession(state, now);
+        }
+
+        return message;
+    }
+
+    // Before subagents launch at 75% or more, Claude gets a short note; it never blocks the launch
+    public warnBeforeSubagents(sessionID: string): string | null {
+        let now: number = Date.now();
+        let limits: LimitReading[] = this.getShownLimits();
+        let highest: LimitReading | null = null;
+        let note: string | null = null;
+
+        this.lastClaudeCodeActivityAt = now;
+
+        for (let i = 0; i < limits.length; i++) {
+            if (highest == null || limits[i]!.percent > highest.percent) {
+                highest = limits[i]!;
+            }
+        }
+
+        if (this.settings.isSubagentWarningEnabled && highest != null && highest.percent >= SUBAGENT_WARNING_LEVEL) {
+            let name: string = highest.label;
+            let percent: number = Math.round(highest.percent);
+            let state: SessionState | null = this.store.getSession(sessionID);
+
+            if (highest.kind == LimitKind.WeeklyAll) {
+                name = "weekly";
+            }
+
+            note = `My Claude Usage: the user's ${name} limit is at ${percent}%; prefer fewer subagents.`;
+
+            if (state != null) {
+                state.pendingWarning = `Claude was warned your ${name} limit was at ${percent}% before launching `
+                    + "subagents.";
+                this.store.saveSession(state, now);
+            }
+        }
+
+        return note;
+    }
+
+    // ********** Settings **********
+
+    public getSettings(): Settings {
+        return { ...this.settings };
+    }
+
+    // Unknown keys and values of the wrong type are ignored
+    public updateSettings(changes: Record<string, unknown>): Settings {
+        let next: Settings = mergeSettings({ ...this.settings, ...changes });
+
+        for (let key in changes) {
+            if (key in next) {
+                this.store.saveSettingValue(GLOBAL_ACCOUNT, key, (next as Record<string, unknown>)[key]);
+            }
+        }
+
+        this.settings = next;
+        this.publish();
+        return this.getSettings();
+    }
+
+    public clearHistory(): void {
+        this.store.clearHistory();
+    }
+
+    // ********** View **********
+
+    private getStaleReason(now: number): StaleReasonValue {
+        let reason: StaleReasonValue = this.staleReason;
+        let isOld: boolean = this.lastCheckAt != null && (now - this.lastCheckAt) > (2 * this.getPollInterval(now));
+
+        if (reason == StaleReason.None && isOld) {
+            reason = StaleReason.Old;
+        }
+
+        return reason;
+    }
+
+    private getLimitViews(): LimitView[] {
+        let views: LimitView[] = [];
+
+        if (this.latest != null) {
+            for (let i = 0; i < this.latest.limits.length; i++) {
+                let limit: LimitReading = this.latest.limits[i]!;
+                let resetsAt: string | null = null;
+
+                if (limit.resetsAt != null) {
+                    resetsAt = new Date(limit.resetsAt).toISOString();
+                }
+
+                if (this.getIsLimitShown(limit)) {
+                    views.push({
+                        key: limit.key,
+                        kind: limit.kind,
+                        label: limit.label,
+                        percent: limit.percent,
+                        resetsAt: resetsAt,
+                        isActive: limit.isActive
+                    });
+                }
+            }
+        }
+
+        return views;
+    }
+
+    private toISO(time: number | null): string | null {
+        let text: string | null = null;
+
+        if (time != null) {
+            text = new Date(time).toISOString();
+        }
+
+        return text;
+    }
+
+    public getView(): UsageView {
+        let now: number = Date.now();
+        let staleReason: StaleReasonValue = this.getStaleReason(now);
+
+        return {
+            version: VIEW_VERSION,
+            accountID: this.account?.accountID ?? null,
+            email: this.account?.email ?? null,
+            plan: this.account?.plan ?? null,
+            source: this.latest?.source ?? null,
+            updatedAt: this.toISO(this.latest?.takenAt ?? null),
+            lastCheckAt: this.toISO(this.lastCheckAt),
+            isStale: staleReason != StaleReason.None,
+            staleReason: staleReason,
+            limits: this.getLimitViews(),
+            surfaces: this.latest?.surfaces ?? null,
+            credits: this.latest?.credits ?? null
+        };
+    }
+
+    // ********** Updates **********
+
+    public subscribe(listener: UsageListener): () => void {
+        this.listeners.push(listener);
+
+        return () => {
+            this.listeners = this.listeners.filter((other) => other != listener);
+        };
+    }
+
+    // Write to a temporary file first, so readers never see a half-written cache
+    private async writeCacheFile(view: UsageView): Promise<void> {
+        let cachePath: string = path.join(this.dataDir, "usage-cache.json");
+        let temporaryPath: string = `${cachePath}.${process.pid}.tmp`;
+
+        try {
+            await fs.writeFile(temporaryPath, `${JSON.stringify(view, null, 4)}\n`);
+            await fs.rename(temporaryPath, cachePath);
+        }
+        catch (error) {
+            console.error(`UsageCore: Couldn't write the cache file: ${(error as Error).message}`);
+        }
+    }
+
+    private publish(): void {
+        let view: UsageView = this.getView();
+
+        this.writeCacheFile(view);
+
+        for (let i = 0; i < this.listeners.length; i++) {
+            try {
+                this.listeners[i]!(view);
+            }
+            catch (error) {
+                console.error(`UsageCore: A usage listener failed: ${(error as Error).message}`);
+            }
+        }
+    }
+
+    // ********** Lifecycle **********
+
+    // Restores the last good numbers first, so clients have something to show before the first poll ends
+    public async start(): Promise<void> {
+        let login: ClaudeCodeLogin | null = await readClaudeCodeLogin();
+
+        if (login != null) {
+            let account: Account = await this.resolveAccount(login);
+            this.latest = this.store.getLatestReading(account.accountID);
+            this.lastCheckAt = this.latest?.takenAt ?? null;
+        }
+
+        this.heartbeatTimer = setInterval(() => this.onHeartbeat(), HEARTBEAT_INTERVAL);
+        await this.pollNow();
+    }
+
+    public stop(): void {
+        if (this.pollTimer != null) {
+            clearTimeout(this.pollTimer);
+        }
+
+        if (this.heartbeatTimer != null) {
+            clearInterval(this.heartbeatTimer);
+        }
+
+        this.store.close();
+    }
+}

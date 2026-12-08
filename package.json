@@ -1,0 +1,16 @@
+{
+    "name": "my-claude-usage",
+    "version": "0.1.0",
+    "private": true,
+    "description": "Unofficial tracker for Claude plan limits; not affiliated with Anthropic",
+    "license": "MIT",
+    "type": "module",
+    "engines": {
+        "node": ">=24"
+    },
+    "scripts": {
+        "build": "pnpm -r run build",
+        "test": "pnpm -r run test",
+        "typecheck": "pnpm -r run typecheck"
+    }
+}
