@@ -4,6 +4,7 @@ import type { AlertSettings } from "./alert-rules.ts";
 export type Settings = {
     isClaudeCodeLineEnabled: boolean;
     isDesktopChatLineEnabled: boolean;
+    isDesktopChatAutoCheckEnabled: boolean;
     isFableShown: boolean;
     isLine40Enabled: boolean;
     isLine60Enabled: boolean;
@@ -40,6 +41,7 @@ export const DataSource = {
 export const DEFAULT_SETTINGS: Settings = {
     isClaudeCodeLineEnabled: true,
     isDesktopChatLineEnabled: true,
+    isDesktopChatAutoCheckEnabled: true,
     isFableShown: true,
     isLine40Enabled: true,
     isLine60Enabled: true,

@@ -33,7 +33,11 @@ export { FetchOutcome, fetchOAuthUsage, readUsageResponse } from "./usage-client
 export type { FetchOutcomeValue, FetchResult, UsageResponse } from "./usage-client.ts";
 export type { WebFetchResult, WebUsageSource } from "./web-source.ts";
 export { UsageCore } from "./usage-core.ts";
-export type { ChatAlert, StatusLineResult, UsageListener } from "./usage-core.ts";
+export type { StatusLineResult, UsageListener } from "./usage-core.ts";
+export { buildChatUsage } from "./chat-usage.ts";
+export type { ChatUsage, LimitUsage, TaskRise } from "./chat-usage.ts";
+export { buildLimitPattern } from "./usage-patterns.ts";
+export type { LimitPattern } from "./usage-patterns.ts";
 export { createSessionState, measureSession } from "./session-measure.ts";
 export type { SessionRise, SessionState } from "./session-measure.ts";
 export { formatSessionContext, formatStatusLine, formatTime, formatUsageLine } from "./usage-line.ts";

@@ -1,9 +1,7 @@
+import { getIsNewWindow } from "./limit-window.ts";
 import type { LimitReading } from "./types.ts";
 
 // Claude Code measures usage per session: each limit's rise since the session started
-
-// A window counts as new when its reset time moves by more than this
-const RESET_TOLERANCE = 5 * 60 * 1000;
 
 export type SessionBaseline = {
     percent: number;
@@ -49,10 +47,7 @@ export function createSessionState(sessionID: string, accountID: string, limits:
 }
 
 function getHasWindowReset(baseline: SessionBaseline, limit: LimitReading): boolean {
-    let hasMoved: boolean = baseline.resetsAt != null && limit.resetsAt != null
-        && Math.abs(limit.resetsAt - baseline.resetsAt) > RESET_TOLERANCE;
-
-    return hasMoved || limit.percent < baseline.percent;
+    return getIsNewWindow(baseline.percent, baseline.resetsAt, limit.percent, limit.resetsAt);
 }
 
 // Steps are whole multiples of the size; a step is reported once, when the session first passes it

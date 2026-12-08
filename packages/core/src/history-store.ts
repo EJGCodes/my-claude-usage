@@ -6,6 +6,7 @@ import type { StatementSync } from "node:sqlite";
 import { createAlertState } from "./alert-rules.ts";
 import type { LimitAlertState } from "./alert-rules.ts";
 import type { SessionState } from "./session-measure.ts";
+import type { PatternPoint } from "./usage-patterns.ts";
 import type { Account, LimitReading, SurfaceShare, UsageReading } from "./types.ts";
 
 // Settings that apply to every account use this account id
@@ -213,6 +214,27 @@ export class HistoryStore {
 
         for (let i = 0; i < rows.length; i++) {
             points.push({ takenAt: Number(rows[i]!.taken_at), percent: Number(rows[i]!.percent) });
+        }
+
+        return points;
+    }
+
+    public getPatternHistory(accountID: string, limitKey: string, since: number): PatternPoint[] {
+        let rows: Row[] = this.prepare(`
+            SELECT taken_at, percent, resets_at FROM readings
+            WHERE account_id = ? AND limit_key = ? AND taken_at >= ?
+            ORDER BY taken_at;
+        `).all(accountID, limitKey, since);
+        let points: PatternPoint[] = [];
+
+        for (let i = 0; i < rows.length; i++) {
+            let resetsAt: number | null = null;
+
+            if (rows[i]!.resets_at != null) {
+                resetsAt = Number(rows[i]!.resets_at);
+            }
+
+            points.push({ takenAt: Number(rows[i]!.taken_at), percent: Number(rows[i]!.percent), resetsAt: resetsAt });
         }
 
         return points;

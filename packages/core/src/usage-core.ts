@@ -15,9 +15,15 @@ import { LimitKind, StaleReason } from "./types.ts";
 import type { Account, LimitReading, LimitView, StaleReasonValue, UsageReading, UsageView } from "./types.ts";
 import { FetchOutcome, fetchOAuthUsage } from "./usage-client.ts";
 import type { FetchResult } from "./usage-client.ts";
+import { buildChatUsage } from "./chat-usage.ts";
+import type { ChatUsage } from "./chat-usage.ts";
+import { buildLimitPattern, getPatternSince } from "./usage-patterns.ts";
+import { forecastLimit, getForecastWindow } from "./forecast.ts";
+import type { Forecast } from "./forecast.ts";
+import type { LimitPattern, PatternPoint } from "./usage-patterns.ts";
 import { createSessionState, measureSession } from "./session-measure.ts";
 import type { SessionRise, SessionState } from "./session-measure.ts";
-import { formatSessionContext, formatStatusLine, formatUsageLine } from "./usage-line.ts";
+import { formatSessionContext, formatStatusLine, formatUsageLine, pickRandomPhrasing } from "./usage-line.ts";
 import type { WebFetchResult, WebUsageSource } from "./web-source.ts";
 
 const MINUTE = 60 * 1000;
@@ -32,6 +38,7 @@ const PRUNE_INTERVAL = 24 * 60 * MINUTE;
 const STATUS_LINE_SAVE_GAP = MINUTE;
 const VIEW_VERSION = 1;
 const SUBAGENT_WARNING_LEVEL = 75;
+const PATTERN_DAYS = 90;
 
 // A heartbeat gap this long means the computer slept
 const WAKE_GAP = 3 * HEARTBEAT_INTERVAL;
@@ -43,10 +50,6 @@ export type StatusLineResult = {
     line: string | null;
 };
 
-export type ChatAlert = {
-    decision: AlertDecision;
-    view: UsageView;
-};
 
 // Fetches, stores, & serves usage; the only part of the app that reads Claude Code's token
 export class UsageCore {
@@ -391,9 +394,9 @@ export class UsageCore {
         return limit.percent - lowest;
     }
 
-    // Desktop chat asks after every response; returns whether the rules call for a usage line this time
-    public takeChatAlert(): ChatAlert | null {
-        let alert: ChatAlert | null = null;
+    // Evaluates the rules for one chat message; the levels it reports won't be reported again
+    private takeChatDecision(): AlertDecision | null {
+        let decision: AlertDecision | null = null;
 
         if (this.latest != null && this.account != null) {
             let accountID: string = this.account.accountID;
@@ -417,19 +420,100 @@ export class UsageCore {
                 }
             }
 
-            let decision: AlertDecision = evaluateAlerts(inputs, states, getAlertSettings(this.settings), now);
+            decision = evaluateAlerts(inputs, states, getAlertSettings(this.settings), now);
 
             for (let i = 0; i < decision.results.length; i++) {
                 this.store.saveAlertState(accountID, decision.results[i]!.key, decision.results[i]!.state);
             }
-
-            alert = { decision: decision, view: this.getView() };
         }
 
-        return alert;
+        return decision;
+    }
+
+    // Desktop chat asks after every response unless automatic checks are off; Claude Code asks without taking the
+    // line, since its Stop hook shows it. A routine check takes the line only while automatic checks are on
+    public getChatUsage(isTakingLine: boolean, isRoutine: boolean): ChatUsage | null {
+        let usage: ChatUsage | null = null;
+        let decision: AlertDecision | null = null;
+        let now: number = Date.now();
+        let isRoutineAllowed: boolean = !isRoutine || this.settings.isDesktopChatAutoCheckEnabled;
+
+        if (isTakingLine && isRoutineAllowed) {
+            decision = this.takeChatDecision();
+        }
+
+        if (this.latest != null) {
+            let limits: LimitReading[] = this.getShownLimits();
+
+            usage = buildChatUsage({
+                picker: pickRandomPhrasing,
+                forecasts: this.getForecasts(limits, now),
+                limits: limits,
+                decision: decision,
+                isLineEnabled: this.settings.isDesktopChatLineEnabled,
+                isStale: this.getStaleReason(now) != StaleReason.None,
+                lastCheckAt: this.lastCheckAt,
+                now: now
+            });
+        }
+
+        return usage;
+    }
+
+    // Stored habits per limit over the last 90 days; served only when the user asks about them
+    public getUsagePatterns(): LimitPattern[] {
+        let patterns: LimitPattern[] = [];
+
+        if (this.account != null) {
+            let limits: LimitReading[] = this.getShownLimits();
+            let since: number = getPatternSince(Date.now(), PATTERN_DAYS);
+
+            for (let i = 0; i < limits.length; i++) {
+                let name: string = limits[i]!.label;
+
+                if (limits[i]!.kind == LimitKind.WeeklyAll) {
+                    name = "weekly";
+                }
+
+                patterns.push(buildLimitPattern(name,
+                                                this.store.getPatternHistory(this.account.accountID,
+                                                                             limits[i]!.key, since)));
+            }
+        }
+
+        return patterns;
     }
 
     // ********** Claude Code **********
+
+    // Each limit's run-out forecast from its recent pace; limits without enough history are left out
+    private getForecasts(limits: LimitReading[], now: number): Map<string, Forecast> {
+        let forecasts: Map<string, Forecast> = new Map();
+
+        if (this.account != null) {
+            let session: LimitReading | null = limits.find((limit) => limit.kind == LimitKind.Session) ?? null;
+
+            for (let i = 0; i < limits.length; i++) {
+                let since: number = now - getForecastWindow(limits[i]!);
+                let points: PatternPoint[] = this.store.getPatternHistory(this.account.accountID, limits[i]!.key,
+                                                                          since);
+                let sessionPoints: PatternPoint[] = [];
+
+                // A weekly limit can't outrun the 5-hour windows, so it's capped by them when there is a 5-hour limit
+                if (session != null && limits[i]!.kind != LimitKind.Session) {
+                    sessionPoints = this.store.getPatternHistory(this.account.accountID, session.key, since);
+                }
+
+                let forecast: Forecast | null = forecastLimit(limits[i]!, points, session, sessionPoints, now);
+
+                if (forecast != null) {
+                    forecasts.set(limits[i]!.key, forecast);
+                }
+            }
+        }
+
+        return forecasts;
+    }
 
     private getShownLimits(): LimitReading[] {
         let limits: LimitReading[] = [];
@@ -511,7 +595,10 @@ export class UsageCore {
             // The user hears about a subagent warning even when the usage line itself is off
             if (isLineDue || state.pendingWarning != null) {
                 message = formatUsageLine({
+                    subject: "This session",
+                    picker: pickRandomPhrasing,
                     limits: limits,
+                    forecasts: this.getForecasts(limits, now),
                     decision: decision,
                     warning: state.pendingWarning,
                     lastCheckAt: this.lastCheckAt,
@@ -554,8 +641,13 @@ export class UsageCore {
             note = `My Claude Usage: the user's ${name} limit is at ${percent}%; prefer fewer subagents.`;
 
             if (state != null) {
-                state.pendingWarning = `Claude was warned your ${name} limit was at ${percent}% before launching `
-                    + "subagents.";
+                let warnings: string[] = [
+                    `Claude was warned your ${name} limit was at ${percent}% before launching subagents.`,
+                    `Before launching subagents, Claude was told your ${name} limit was at ${percent}%.`,
+                    `Claude got a note that your ${name} limit was at ${percent}% before it launched subagents.`
+                ];
+
+                state.pendingWarning = warnings[pickRandomPhrasing(warnings.length)]!;
                 this.store.saveSession(state, now);
             }
         }

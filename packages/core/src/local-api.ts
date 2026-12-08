@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
 
-import type { ChatAlert, UsageCore } from "./usage-core.ts";
+import type { UsageCore } from "./usage-core.ts";
 import type { UsageView } from "./types.ts";
 
 // The port clients try first; if it's taken, the API takes any free port and api.json says which
@@ -141,7 +141,8 @@ export class LocalAPI {
 
     private async route(method: string, pathname: string, request: http.IncomingMessage): Promise<RouteResult> {
         let routeKey: string = `${method} ${pathname}`;
-        let alert: ChatAlert | null = null;
+        let isTakingLine: boolean = false;
+        let isRoutine: boolean = false;
         let changes: unknown = null;
         let body: unknown = null;
         let sessionID: string | null = null;
@@ -193,9 +194,22 @@ export class LocalAPI {
                 this.core.markClaudeCodeActivity();
                 return { status: 204, body: null };
 
-            case "POST /v1/alerts/chat":
-                alert = this.core.takeChatAlert();
-                return { status: 200, body: alert };
+            case "POST /v1/chat/usage":
+                body = await this.readBody(request);
+                isTakingLine = body != null && typeof body === "object"
+                    && (body as Record<string, unknown>).isTakingLine === true;
+                isRoutine = body != null && typeof body === "object"
+                    && (body as Record<string, unknown>).isRoutine === true;
+                return {
+                    status: 200,
+                    body: {
+                        usage: this.core.getChatUsage(isTakingLine, isRoutine),
+                        isAutoCheckEnabled: this.core.getSettings().isDesktopChatAutoCheckEnabled
+                    }
+                };
+
+            case "GET /v1/patterns":
+                return { status: 200, body: { patterns: this.core.getUsagePatterns() } };
 
             case "GET /v1/settings":
                 return { status: 200, body: this.core.getSettings() };

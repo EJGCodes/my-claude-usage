@@ -55,6 +55,13 @@ describe("session measuring", () => {
         assert.equal(measure(state, 81, RESET).jumpRise, 31);
     });
 
+    it("shouldNotResetOnRoundingDip", () => {
+        let state: SessionState = makeSession(62);
+
+        assert.equal(measure(state, 61.8, RESET).rise, 0);
+        assert.equal(measure(state, 70, RESET).rise, 8);
+    });
+
     it("shouldStartOverWhenLimitResetsMidSession", () => {
         let state: SessionState = makeSession(80);
         let nextReset: number = RESET + (5 * 60 * 60 * 1000);
@@ -89,6 +96,9 @@ describe("usage line text", () => {
 
     function makeLine(decision: AlertDecision | null, warning: string | null, isStale: boolean): string {
         return formatUsageLine({
+            subject: "This session",
+            picker: () => 0,
+            forecasts: new Map(),
             limits: limits,
             decision: decision,
             warning: warning,
@@ -115,6 +125,35 @@ describe("usage line text", () => {
         assert.ok(line.endsWith(`resets at 11:40 pm. ${warning}`));
     });
 
+    it("shouldKeepOrderInEveryPhrasing", () => {
+        let decision: AlertDecision = makeDecision(true, true, 21);
+
+        let openers: string[] = ["Quick Note: This session ", "Just so you know, this session ",
+                                 "Worth noting: this session ", "For reference, this session ",
+                                 "A quick note: this session "];
+
+        for (let variant = 0; variant < 5; variant++) {
+            let line: string = formatUsageLine({
+                subject: "This session",
+                picker: (count: number) => variant % count,
+                forecasts: new Map(),
+                limits: limits,
+                decision: decision,
+                warning: null,
+                lastCheckAt: NOW,
+                isStale: true,
+                now: NOW
+            });
+            let headsUpAt: number = line.indexOf("Heads up!");
+            let fableAt: number = line.indexOf("Fable limit");
+            let resetAt: number = line.indexOf("5-hour limit", fableAt);
+            let noteAt: number = line.indexOf("Note that");
+
+            assert.ok(line.startsWith(openers[variant]!), line);
+            assert.ok(headsUpAt > 0 && headsUpAt < fableAt && fableAt < resetAt && resetAt < noteAt, line);
+        }
+    });
+
     it("shouldAddNoteWhenStale", () => {
         let line: string = makeLine(null, null, true);
 
@@ -124,6 +163,9 @@ describe("usage line text", () => {
 
     it("shouldNameWeeklyResetDayWithoutFiveHourLimit", () => {
         let line: string = formatUsageLine({
+            subject: "This session",
+            picker: () => 0,
+            forecasts: new Map(),
             limits: limits.filter((limit) => limit.kind != "session"),
             decision: null,
             warning: null,

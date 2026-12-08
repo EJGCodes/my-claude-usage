@@ -15,6 +15,10 @@
         "./paths": {
             "types": "./dist/paths.d.ts",
             "default": "./dist/paths.js"
+        },
+        "./client": {
+            "types": "./dist/api-client.d.ts",
+            "default": "./dist/api-client.js"
         }
     },
     "scripts": {
