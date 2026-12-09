@@ -82,7 +82,12 @@ function followAutoCheckSetting(response: unknown): void {
 // Only Desktop chat takes the line; in Claude Code the Stop hook already shows it
 async function getUsage(account: string | undefined, isUserAsking: boolean): Promise<CallToolResult> {
     let isDesktopChat: boolean = getIsDesktopChat(server.server.getClientVersion()?.name ?? null);
-    let body: string = JSON.stringify({ isTakingLine: isDesktopChat, isRoutine: !isUserAsking });
+    // originPid is the Claude app or terminal running this server, so toasts stay quiet while it's in front
+    let body: string = JSON.stringify({
+        isTakingLine: isDesktopChat,
+        isRoutine: !isUserAsking,
+        originPid: process.ppid
+    });
     let response: unknown = await callCore("POST", "/v1/chat/usage", body, CORE_TIMEOUT);
     let usage: unknown = getField(response, "usage");
 

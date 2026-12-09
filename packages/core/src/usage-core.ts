@@ -46,6 +46,7 @@ const PRUNE_INTERVAL = 24 * 60 * MINUTE;
 const STATUS_LINE_SAVE_GAP = MINUTE;
 const VIEW_VERSION = 1;
 const PATTERN_DAYS = 90;
+const TASK_ORIGIN_WINDOW = 10 * MINUTE;
 
 // A heartbeat gap this long means the computer slept
 const WAKE_GAP = 3 * HEARTBEAT_INTERVAL;
@@ -791,7 +792,20 @@ export class UsageCore {
         };
     }
 
+    private lastTaskOrigin: number | null = null;
+    private lastTaskOriginAt: number = 0;
+
+    public noteTaskOrigin(originPid: number): void {
+        this.lastTaskOrigin = originPid;
+        this.lastTaskOriginAt = Date.now();
+    }
+
+    // An alert belongs to wherever the last task ran, if that was recent enough to still be the user's window
     private emitAlert(alert: UsageAlert): void {
+        if ((Date.now() - this.lastTaskOriginAt) < TASK_ORIGIN_WINDOW) {
+            alert.originPid = this.lastTaskOrigin;
+        }
+
         for (let i = 0; i < this.alertListeners.length; i++) {
             try {
                 this.alertListeners[i]!(alert);
@@ -824,7 +838,8 @@ export class UsageCore {
             this.emitAlert({
                 kind: AlertKind.QuickNote,
                 title: "Quick Note",
-                body: formatQuickNote(subject, this.getShownLimits(), decision, pickRandomPhrasing)
+                body: formatQuickNote(subject, this.getShownLimits(), decision, pickRandomPhrasing),
+                originPid: null
             });
         }
     }

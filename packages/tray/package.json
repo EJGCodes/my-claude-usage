@@ -14,7 +14,9 @@
         "test": "node --test \"tests/**/*.test.ts\""
     },
     "dependencies": {
-        "@mcu/core": "workspace:*"
+        "@mcu/claude-code": "workspace:*",
+        "@mcu/core": "workspace:*",
+        "@mcu/mcp": "workspace:*"
     },
     "devDependencies": {
         "@fortawesome/fontawesome-free": "^7.3.1",

@@ -29,7 +29,8 @@
     --text: #1d1a18;
     --muted: #5c5550;
     --border: #e6e0dc;
-    --header: #f7f4f2;
+    --header: #fcfbfa;
+    --group-label: #3d3734;
     --track: #ebe5e1;
     --fill: var(--orange-500);
     --hover: #f5f0ed;
@@ -45,7 +46,8 @@
     --text: #f4f0ed;
     --muted: #b5ada7;
     --border: #3a3431;
-    --header: #181513;
+    --header: #1a1716;
+    --group-label: var(--text);
     --track: #3a3431;
     --fill: var(--orange-400);
     --hover: #2a2523;
@@ -58,6 +60,11 @@
 
 * {
     box-sizing: border-box;
+}
+
+/* Elements styled with display: flex would otherwise ignore the hidden attribute */
+[hidden] {
+    display: none !important;
 }
 
 html {

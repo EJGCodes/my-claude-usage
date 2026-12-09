@@ -6,6 +6,7 @@ import type { Account, LevelSlot, LimitView, Settings, UsageCore, UsageView } fr
 import { applySettingChanges } from "./app-settings.ts";
 import { chooseAutomaticLimit, getIsFable } from "./limit-choice.ts";
 import { getIsPaused } from "./notifier.ts";
+import { SignInResult } from "./web-sign-in.ts";
 import type { WebSignIn } from "./web-sign-in.ts";
 
 // The tray icon and its menu: usage at a glance, quick toggles, pause, account, & quit
@@ -19,6 +20,13 @@ const BAR_EMPTY = "▱";
 function setAllSlots(slots: LevelSlot[], isEnabled: boolean): LevelSlot[] {
     return slots.map((slot) => ({ level: slot.level, isEnabled: isEnabled }));
 }
+
+// What the tray hands off to the app's windows
+export type TrayActions = {
+    onLeftClick: (bounds: Rectangle) => void;
+    onOpenSettings: () => void;
+    onRunSetup: () => void;
+};
 
 type ToggleSpec = {
     label: string;
@@ -90,15 +98,14 @@ export class TrayMenu {
     private tray: Tray;
 
     // A left click opens the usage panel; a right click opens this menu
-    private onOpenSettings: () => void;
+    private actions: TrayActions;
 
-    public constructor(core: UsageCore, webSignIn: WebSignIn, iconPath: string,
-                       onLeftClick: (bounds: Rectangle) => void, onOpenSettings: () => void) {
+    public constructor(core: UsageCore, webSignIn: WebSignIn, iconPath: string, actions: TrayActions) {
         this.core = core;
         this.webSignIn = webSignIn;
-        this.onOpenSettings = onOpenSettings;
+        this.actions = actions;
         this.tray = new Tray(iconPath);
-        this.tray.on("click", (_event, bounds) => onLeftClick(bounds));
+        this.tray.on("click", (_event, bounds) => actions.onLeftClick(bounds));
     }
 
     public getBounds(): Rectangle {
@@ -265,7 +272,7 @@ export class TrayMenu {
     }
 
     private async signInToWeb(): Promise<void> {
-        if (await this.webSignIn.openSignInWindow()) {
+        if ((await this.webSignIn.openSignInWindow()) == SignInResult.SignedIn) {
             await this.core.pollNow();
         }
 
@@ -313,7 +320,8 @@ export class TrayMenu {
             {
                 label: "Settings",
                 submenu: [
-                    { label: "All settings…", click: () => this.onOpenSettings() },
+                    { label: "All settings…", click: () => this.actions.onOpenSettings() },
+                    { label: "Run setup again…", click: () => this.actions.onRunSetup() },
                     { type: "separator" },
                     this.buildShownLimitItem(view, settings),
                     { type: "separator" },

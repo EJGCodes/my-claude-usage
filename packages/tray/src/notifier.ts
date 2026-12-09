@@ -2,7 +2,10 @@ import { Notification } from "electron";
 
 import type { Settings, UsageAlert } from "@mcu/core";
 
-// Desktop toasts from the core's alerts, held back when the user turned them off, paused them, or it's quiet hours
+import { getIsOriginFocused } from "./focus-check.ts";
+
+// Desktop toasts from the core's alerts, held back when the user turned them off, paused them, it's quiet hours,
+// or the Claude window the task ran in is in front
 
 const MINUTES_PER_DAY = 24 * 60;
 
@@ -46,11 +49,16 @@ export class Notifier {
         this.iconPath = iconPath;
     }
 
-    // Returns whether the toast was shown
-    public tryShow(alert: UsageAlert, settings: Settings): boolean {
+    // Returns whether the toast was shown. While the Claude window the task ran in is in front, the usage line
+    // shows right there, so the toast is skipped
+    public async tryShow(alert: UsageAlert, settings: Settings): Promise<boolean> {
         let now: Date = new Date();
         let isAllowed: boolean = settings.isTrayToastEnabled && !getIsPaused(settings, now.getTime())
             && !getIsQuietTime(settings, now) && Notification.isSupported();
+
+        if (isAllowed && alert.originPid != null) {
+            isAllowed = (await getIsOriginFocused(alert.originPid)) !== true;
+        }
 
         if (isAllowed) {
             new Notification({ title: alert.title, body: alert.body, icon: this.iconPath, silent: false }).show();

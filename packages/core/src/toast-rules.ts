@@ -16,10 +16,12 @@ export type ToastCheck = {
     state: ToastLevelState;
 };
 
+// originPid is the Claude process the last task ran under, when known; the tray skips the toast while it's in front
 export type UsageAlert = {
     kind: string;
     title: string;
     body: string;
+    originPid: number | null;
 };
 
 export const AlertKind = {
@@ -81,5 +83,5 @@ export function buildLevelAlert(limit: LimitReading, level: number, now: number)
         body = `${body} It resets ${formatResetPhrase(limit.resetsAt, now)}.`;
     }
 
-    return { kind: AlertKind.Level, title: title, body: body };
+    return { kind: AlertKind.Level, title: title, body: body, originPid: null };
 }

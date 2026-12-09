@@ -11,11 +11,22 @@ contextBridge.exposeInMainWorld("mcu", {
     setTheme: (theme: string) => ipcRenderer.send("mcu:set-theme", theme)
 });
 
+// For the setup window; the main process only answers these when they come from that window
+contextBridge.exposeInMainWorld("mcuSetup", {
+    getState: () => ipcRenderer.invoke("mcu:setup:state"),
+    signInInBrowser: () => ipcRenderer.invoke("mcu:setup:sign-in-browser"),
+    signInHere: () => ipcRenderer.invoke("mcu:setup:sign-in-here"),
+    apply: (choices: Record<string, unknown>) => ipcRenderer.invoke("mcu:setup:apply", choices),
+    updateSettings: (changes: Record<string, unknown>) => ipcRenderer.invoke("mcu:setup:settings", changes),
+    finish: () => ipcRenderer.invoke("mcu:setup:finish")
+});
+
 // For the settings window; the main process only answers these when they come from that window
 contextBridge.exposeInMainWorld("mcuSettings", {
     get: () => ipcRenderer.invoke("mcu:settings:get"),
     update: (changes: Record<string, unknown>) => ipcRenderer.invoke("mcu:settings:update", changes),
     clearHistory: () => ipcRenderer.invoke("mcu:history:clear"),
+    runSetup: () => ipcRenderer.invoke("mcu:settings:run-setup"),
     onChanged: (listener: (data: unknown) => void) => {
         ipcRenderer.on("mcu:settings:changed", (_event: unknown, data: unknown) => listener(data));
     }

@@ -11,6 +11,15 @@ const LOGIN_URL = "https://claude.ai/login";
 const ORGANIZATIONS_URL = "https://claude.ai/api/organizations";
 const PARTITION = "persist:claude-ai";
 const SIGN_IN_CHECK_INTERVAL = 3000;
+const BLOCKED_PROVIDER_HOSTS: string[] = ["accounts.google.com", "appleid.apple.com"];
+
+export const SignInResult = {
+    SignedIn: "signedIn",
+    Closed: "closed",
+    ProviderBlocked: "providerBlocked"
+} as const;
+
+export type SignInResultValue = (typeof SignInResult)[keyof typeof SignInResult];
 
 type Organization = {
     uuid: string;
@@ -157,24 +166,48 @@ export class WebSignIn implements WebUsageSource {
     // ********** Sign-In Window **********
 
     private signInWindow: BrowserWindow | null = null;
+    private result: SignInResultValue = SignInResult.Closed;
 
-    // Sign-in providers may open a popup; allow secure pages only, in the same session
-    private getPopupAction(url: string): { action: "allow" | "deny" } {
+    // Google and Apple refuse sign-in inside an app's window, so those clicks close it and send the user back to the
+    // choice screen, where they can sign in through Claude Code in their browser instead
+    private getIsBlockedProvider(url: string): boolean {
+        let host: string = "";
+
+        try {
+            host = new URL(url).hostname;
+        }
+        catch (error) {
+            host = "";
+        }
+
+        return BLOCKED_PROVIDER_HOSTS.includes(host);
+    }
+
+    private stopForProvider(window: BrowserWindow): void {
+        this.result = SignInResult.ProviderBlocked;
+        window.close();
+    }
+
+    // Other popups may open when they're secure pages, in the same session
+    private getPopupAction(window: BrowserWindow, url: string): { action: "allow" | "deny" } {
         let action: "allow" | "deny" = "deny";
 
-        if (url.startsWith("https://")) {
+        if (this.getIsBlockedProvider(url)) {
+            this.stopForProvider(window);
+        }
+        else if (url.startsWith("https://")) {
             action = "allow";
         }
 
         return { action: action };
     }
 
-    // Resolves true once the user has signed in, or false if they close the window first
-    public openSignInWindow(): Promise<boolean> {
+    // Resolves when the window closes: signed in, closed by the user, or stopped at a Google or Apple button
+    public openSignInWindow(): Promise<SignInResultValue> {
         return new Promise((resolve) => {
             if (this.signInWindow != null) {
                 this.signInWindow.focus();
-                resolve(false);
+                resolve(SignInResult.Closed);
             }
             else {
                 let window: BrowserWindow = new BrowserWindow({
@@ -190,23 +223,30 @@ export class WebSignIn implements WebUsageSource {
                         nodeIntegration: false
                     }
                 });
-                let isDone: boolean = false;
                 let checkTimer: NodeJS.Timeout = setInterval(async () => {
-                    if (!isDone && await this.tryRefreshSignIn()) {
-                        isDone = true;
+                    if (this.result == SignInResult.Closed && await this.tryRefreshSignIn()) {
+                        this.result = SignInResult.SignedIn;
                         window.close();
                     }
                 }, SIGN_IN_CHECK_INTERVAL);
 
+                this.result = SignInResult.Closed;
                 this.signInWindow = window;
                 applyTaskbarIcon(window);
-                window.webContents.setWindowOpenHandler((details) => this.getPopupAction(details.url));
+                window.webContents.setWindowOpenHandler((details) => this.getPopupAction(window, details.url));
                 window.on("page-title-updated", (event) => event.preventDefault());
+
+                window.webContents.on("will-navigate", (event, url) => {
+                    if (this.getIsBlockedProvider(url)) {
+                        event.preventDefault();
+                        this.stopForProvider(window);
+                    }
+                });
 
                 window.on("closed", () => {
                     clearInterval(checkTimer);
                     this.signInWindow = null;
-                    resolve(isDone);
+                    resolve(this.result);
                 });
 
                 window.loadURL(LOGIN_URL);

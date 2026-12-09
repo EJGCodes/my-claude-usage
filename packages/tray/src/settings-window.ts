@@ -25,7 +25,7 @@ export class SettingsWindow {
     private preloadPath: string;
     private pagePath: string;
 
-    public constructor(core: UsageCore, appDir: string) {
+    public constructor(core: UsageCore, appDir: string, onRunSetup: () => void) {
         this.core = core;
         this.preloadPath = path.join(appDir, "dist", "preload.cjs");
         this.pagePath = path.join(appDir, "ui", "settings.html");
@@ -33,6 +33,11 @@ export class SettingsWindow {
         ipcMain.handle("mcu:settings:get", (event) => this.getDataFor(event));
         ipcMain.handle("mcu:settings:update", (event, changes: unknown) => this.update(event, changes));
         ipcMain.handle("mcu:history:clear", (event) => this.confirmClearHistory(event));
+        ipcMain.handle("mcu:settings:run-setup", (event) => {
+            if (this.getIsFromThisWindow(event)) {
+                onRunSetup();
+            }
+        });
     }
 
     // ********** Data **********

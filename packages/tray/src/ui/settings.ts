@@ -18,6 +18,7 @@ type SettingsBridge = {
     get: () => Promise<SettingsData | null>;
     update: (changes: Settings) => Promise<Settings | null>;
     clearHistory: () => Promise<boolean>;
+    runSetup: () => Promise<void>;
     onChanged: (listener: (data: SettingsData) => void) => void;
 };
 
@@ -398,6 +399,7 @@ function attachListeners(): void {
         onQuietHoursToggle((event.target as HTMLInputElement).checked);
     });
     getElement("clearHistory").addEventListener("click", () => onClearHistory());
+    getElement("runSetup").addEventListener("click", () => bridge.runSetup());
     getElement("themeToggle").addEventListener("click", () => toggleTheme());
 }
 

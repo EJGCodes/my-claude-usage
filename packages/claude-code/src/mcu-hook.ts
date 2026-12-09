@@ -1,7 +1,8 @@
 import { postToCore, readInstallState, readStdin } from "./core-client.ts";
 
 // Claude Code hooks: mcu-hook.js session-start | stop | pre-tool-use
-// Prints only the JSON Claude Code expects, and nothing at all when the core isn't running
+// Prints only the JSON Claude Code expects, and nothing at all when the core isn't running. Each call sends the
+// ID of the Claude Code process it runs under (process.ppid), so toasts stay quiet while that window is in front
 
 const CORE_TIMEOUT = 2000;
 
@@ -49,7 +50,8 @@ function printJSON(value: unknown): void {
 // Gives Claude the current usage as background; it isn't shown to the user
 async function onSessionStart(sessionID: string): Promise<void> {
     let hasOtherStatusLine: boolean = readInstallState().originalStatusLine != null;
-    let body: string = JSON.stringify({ sessionID: sessionID, hasOtherStatusLine: hasOtherStatusLine });
+    let body: string = JSON.stringify({ sessionID: sessionID, hasOtherStatusLine: hasOtherStatusLine,
+                                        originPid: process.ppid });
     let context: string | null = getText(await postToCore("/v1/claude-code/session-start", body, CORE_TIMEOUT),
                                          "context");
 
@@ -60,7 +62,7 @@ async function onSessionStart(sessionID: string): Promise<void> {
 
 // Shows the usage line under Claude's reply; a systemMessage goes to the user and costs no tokens
 async function onStop(sessionID: string): Promise<void> {
-    let body: string = JSON.stringify({ sessionID: sessionID });
+    let body: string = JSON.stringify({ sessionID: sessionID, originPid: process.ppid });
     let message: string | null = getText(await postToCore("/v1/claude-code/stop", body, CORE_TIMEOUT), "message");
 
     if (message != null) {
@@ -70,7 +72,7 @@ async function onStop(sessionID: string): Promise<void> {
 
 // Adds a note for Claude before subagents launch; no permission decision, so nothing is blocked or approved
 async function onPreToolUse(sessionID: string): Promise<void> {
-    let body: string = JSON.stringify({ sessionID: sessionID });
+    let body: string = JSON.stringify({ sessionID: sessionID, originPid: process.ppid });
     let context: string | null = getText(await postToCore("/v1/claude-code/pre-tool-use", body, CORE_TIMEOUT),
                                          "context");
 

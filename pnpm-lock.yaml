@@ -55,9 +55,15 @@ importers:
 
   packages/tray:
     dependencies:
+      '@mcu/claude-code':
+        specifier: workspace:*
+        version: link:../claude-code
       '@mcu/core':
         specifier: workspace:*
         version: link:../core
+      '@mcu/mcp':
+        specifier: workspace:*
+        version: link:../mcp
     devDependencies:
       '@fortawesome/fontawesome-free':
         specifier: ^7.3.1

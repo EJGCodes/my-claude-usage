@@ -29,6 +29,7 @@ export type Settings = {
     pausedUntil: number | null;
     menuLimitKey: string | null;
     theme: string;
+    setupCompletedAt: number | null;
     quietHoursStart: string | null;
     quietHoursEnd: string | null;
     isPaceAlertEnabled: boolean;
@@ -74,6 +75,7 @@ export const DEFAULT_SETTINGS: Settings = {
     pausedUntil: null,
     menuLimitKey: null,
     theme: "light",
+    setupCompletedAt: null,
     quietHoursStart: "23:00",
     quietHoursEnd: "08:00",
     isPaceAlertEnabled: true,

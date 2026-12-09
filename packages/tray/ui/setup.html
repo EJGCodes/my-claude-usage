@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en" class="theme-light">
+    <head>
+        <meta charset="utf-8" />
+        <meta http-equiv="Content-Security-Policy"
+              content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'" />
+        <title>My Claude Usage - Setup</title>
+        <link rel="stylesheet" href="base.css" />
+        <link rel="stylesheet" href="setup.css" />
+    </head>
+    <body>
+        <header class="setup-header">
+            <p id="stepCount" class="step-count" aria-live="polite">Step 1 of 6</p>
+            <div class="step-bar" role="progressbar" aria-label="Setup progress" aria-valuemin="1" aria-valuemax="6"
+                 aria-valuenow="1">
+                <div id="stepFill" class="step-fill"></div>
+            </div>
+        </header>
+
+        <main class="setup-main">
+            <section class="setup-step" data-step="1" aria-labelledby="welcomeHeading">
+                <h1 id="welcomeHeading" class="step-title">Welcome to My Claude Usage</h1>
+                <p class="step-text">It keeps track of your Claude plan limits (the 5-hour limit, the weekly limit,
+                    and Fable where your plan has it) and shows them where you work: under Claude's replies, in the
+                    tray, and in notifications.</p>
+                <p class="step-text">Unofficial and not affiliated with Anthropic.</p>
+                <p class="step-text">Your usage stays on this computer. The app only talks to Anthropic's usage
+                    service and, if you sign in, claude.ai.</p>
+            </section>
+
+            <section class="setup-step" data-step="2" aria-labelledby="connectHeading" hidden="hidden">
+                <h1 id="connectHeading" class="step-title">Connect your Claude account</h1>
+                <p id="loginFound" class="status-text" hidden="hidden"></p>
+                <div id="loginMissing" hidden="hidden">
+                    <p class="step-text">My Claude Usage reads your usage through Claude Code's login, or through its
+                        own claude.ai sign-in. Choose how you sign in to Claude:</p>
+                    <div class="choice-list">
+                        <div class="choice">
+                            <button id="signInBrowser" class="primary-button" type="button">Sign in with Google or
+                                Apple</button>
+                            <p class="row-hint">Opens Claude Code's sign-in in your browser, where Google and Apple
+                                work. Needs Claude Code installed.</p>
+                        </div>
+                        <div class="choice">
+                            <button id="signInHere" class="text-button" type="button">Sign in with email</button>
+                            <p class="row-hint">Opens claude.ai in a window inside the app.</p>
+                        </div>
+                    </div>
+                </div>
+                <div id="backupSignIn" class="choice" hidden="hidden">
+                    <button id="signInBackup" class="text-button" type="button">Also sign in to claude.ai</button>
+                    <p class="row-hint">Optional. A backup for when Claude Code isn't signed in or its usage service
+                        is busy.</p>
+                </div>
+                <p id="webSignedIn" class="status-text" hidden="hidden">Signed in to claude.ai in My Claude Usage.</p>
+                <p id="signInMessage" class="notice-text" aria-live="polite" hidden="hidden"></p>
+            </section>
+
+            <section class="setup-step" data-step="3" aria-labelledby="whereHeading" hidden="hidden">
+                <h1 id="whereHeading" class="step-title">Where Claude sees your usage</h1>
+                <p class="step-text">Choose where your usage appears. Nothing changes until you select “Apply and
+                    continue”, and each file gets a backup copy first.</p>
+
+                <div class="option">
+                    <label class="check-row">
+                        <input id="claudeCodeWanted" type="checkbox" />
+                        <span class="row-label">Usage line in Claude Code</span>
+                    </label>
+                    <p class="row-hint">Adds a status line and three hooks to Claude Code's settings, so a line can
+                        appear under Claude's replies in the terminal and the Desktop app's Code tab.</p>
+                    <p id="claudeCodeStatus" class="row-hint status-hint"></p>
+                    <details class="changes">
+                        <summary>Show the changes to settings.json</summary>
+                        <pre id="claudeCodeChanges" class="changes-text"></pre>
+                    </details>
+                </div>
+
+                <div class="option">
+                    <label class="check-row">
+                        <input id="desktopWanted" type="checkbox" />
+                        <span class="row-label">Usage line in Claude Desktop chat</span>
+                    </label>
+                    <p class="row-hint">Adds My Claude Usage to Claude Desktop's tools, so Claude can show your usage
+                        in chat. Restart Claude Desktop afterwards.</p>
+                    <p id="desktopStatus" class="row-hint status-hint"></p>
+                    <details class="changes">
+                        <summary>Show the change to Claude Desktop's config</summary>
+                        <pre id="desktopChanges" class="changes-text"></pre>
+                    </details>
+                </div>
+
+                <div class="option">
+                    <label class="check-row">
+                        <input type="checkbox" data-setting="isDesktopChatAutoCheckEnabled" />
+                        <span class="row-label">Check usage after every chat reply</span>
+                    </label>
+                    <p class="row-hint">When off, Claude checks only when you ask, which uses less of your limits but
+                        means no automatic lines in chat.</p>
+                </div>
+
+                <div class="option">
+                    <label class="check-row">
+                        <input id="cliWanted" type="checkbox" />
+                        <span class="row-label">Usage questions in Claude Code's terminal</span>
+                    </label>
+                    <p class="row-hint">Lets Claude answer questions about your usage in terminal sessions.</p>
+                    <p id="cliStatus" class="row-hint status-hint"></p>
+                </div>
+
+                <p id="applyMessage" class="notice-text" aria-live="polite" hidden="hidden"></p>
+            </section>
+
+            <section class="setup-step" data-step="4" aria-labelledby="alertsHeading" hidden="hidden">
+                <h1 id="alertsHeading" class="step-title">Alerts</h1>
+                <div class="option">
+                    <label class="check-row">
+                        <input id="headsUpWanted" type="checkbox" />
+                        <span class="row-label">“Heads up!” lines</span>
+                    </label>
+                    <p class="row-hint">The usage line opens with “Heads up!” when a limit passes 75% and 90%. You
+                        can change the levels in Settings.</p>
+                </div>
+                <div class="option">
+                    <label class="check-row">
+                        <input type="checkbox" data-setting="isQuickNoteEnabled" />
+                        <span class="row-label">Quick Note for big tasks</span>
+                    </label>
+                    <div class="number-control">
+                        <input id="quickNoteRange" class="range-input" type="range" min="1" max="100" step="1"
+                               aria-label="Quick Note size slider" />
+                        <input id="quickNoteSize" class="text-input" type="number" inputmode="numeric" min="1"
+                               max="100" step="1" enterkeyhint="done" aria-label="Quick Note size"
+                               aria-describedby="quickNoteError" />
+                        <span class="unit">%</span>
+                    </div>
+                    <p id="quickNoteError" class="field-error" hidden="hidden"></p>
+                    <p class="row-hint">A note when one task uses at least this much of a limit, at any level.</p>
+                </div>
+                <div class="option">
+                    <label class="check-row">
+                        <input type="checkbox" data-setting="isTrayToastEnabled" />
+                        <span class="row-label">Desktop notifications</span>
+                    </label>
+                    <p class="row-hint">Windows notifications when a limit passes 75% and 90%, and for Quick Notes.
+                        They stay quiet while you're looking at the Claude window the task ran in.</p>
+                </div>
+                <div class="option">
+                    <label class="check-row">
+                        <input id="quietHoursEnabled" type="checkbox" />
+                        <span class="row-label">Quiet hours</span>
+                    </label>
+                    <div class="inline-fields">
+                        <label class="row-label" for="quietHoursStart">From</label>
+                        <input id="quietHoursStart" class="text-input time-input" type="time"
+                               data-setting="quietHoursStart" />
+                        <label class="row-label" for="quietHoursEnd">to</label>
+                        <input id="quietHoursEnd" class="text-input time-input" type="time"
+                               data-setting="quietHoursEnd" />
+                    </div>
+                    <p class="row-hint">No desktop notifications between these times.</p>
+                </div>
+            </section>
+
+            <section class="setup-step" data-step="5" aria-labelledby="startupHeading" hidden="hidden">
+                <h1 id="startupHeading" class="step-title">Startup</h1>
+                <div class="option">
+                    <label class="check-row">
+                        <input type="checkbox" data-setting="isStartAtLoginEnabled" />
+                        <span class="row-label">Start at login</span>
+                    </label>
+                    <p class="row-hint">Opens in the tray when you sign in to your computer, so your usage keeps
+                        being tracked and forecasts have history to work from.</p>
+                </div>
+            </section>
+
+            <section class="setup-step" data-step="6" aria-labelledby="doneHeading" hidden="hidden">
+                <h1 id="doneHeading" class="step-title">You're all set</h1>
+                <p class="step-text">My Claude Usage is running in the tray. Left-click its icon for your usage, or
+                    right-click it for the menu.</p>
+                <p id="trayTip" class="step-text">Windows may hide new tray icons under the arrow next to the clock.
+                    Drag the mascot onto the taskbar to keep it in view.</p>
+                <p class="step-text">You can run this setup again any time from Settings.</p>
+            </section>
+        </main>
+
+        <footer class="setup-footer">
+            <button id="backButton" class="text-button" type="button">Back</button>
+            <button id="nextButton" class="primary-button" type="button">Next</button>
+        </footer>
+        <script type="module" src="../dist/ui/setup.js"></script>
+    </body>
+</html>

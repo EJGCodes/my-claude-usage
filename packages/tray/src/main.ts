@@ -9,8 +9,9 @@ import { APP_ID } from "./app-identity.ts";
 import { Notifier } from "./notifier.ts";
 import { TrayMenu } from "./tray-menu.ts";
 import { SettingsWindow } from "./settings-window.ts";
+import { SetupWindow } from "./setup-window.ts";
 import { UsageWindow } from "./usage-window.ts";
-import { WebSignIn } from "./web-sign-in.ts";
+import { SignInResult, WebSignIn } from "./web-sign-in.ts";
 
 // The tray app's main process: it hosts the core, the claude.ai sign-in, the tray menu, & toasts
 
@@ -37,7 +38,7 @@ function getTrayIconPath(): string {
 
 // Development aid: a sample notification, to check that Windows delivers them
 function showTestToast(notifier: Notifier, core: UsageCore): void {
-    notifier.tryShow({ kind: "test", title: "My Claude Usage", body: "This is a test notification." },
+    notifier.tryShow({ kind: "test", title: "My Claude Usage", body: "This is a test notification.", originPid: null },
                      core.getSettings());
 }
 
@@ -55,9 +56,13 @@ async function startApp(): Promise<void> {
 
     if (await api.start()) {
         let usageWindow: UsageWindow = new UsageWindow(core, APP_DIR);
-        let settingsWindow: SettingsWindow = new SettingsWindow(core, APP_DIR);
-        let menu: TrayMenu = new TrayMenu(core, webSignIn, getTrayIconPath(), (bounds) => usageWindow.toggle(bounds),
-                                          () => settingsWindow.show());
+        let setupWindow: SetupWindow = new SetupWindow(core, webSignIn, APP_DIR, dataDir);
+        let settingsWindow: SettingsWindow = new SettingsWindow(core, APP_DIR, () => setupWindow.show());
+        let menu: TrayMenu = new TrayMenu(core, webSignIn, getTrayIconPath(), {
+            onLeftClick: (bounds) => usageWindow.toggle(bounds),
+            onOpenSettings: () => settingsWindow.show(),
+            onRunSetup: () => setupWindow.show()
+        });
 
         core.subscribe(() => {
             menu.refresh();
@@ -71,13 +76,17 @@ async function startApp(): Promise<void> {
         await core.start();
         menu.refresh();
 
-        // Development aids: open the usage panel or the settings window right away
+        // Development aids: open the usage panel, settings, or setup right away
         if (process.argv.includes("--show-usage")) {
             usageWindow.toggle(menu.getBounds());
         }
 
         if (process.argv.includes("--show-settings")) {
             settingsWindow.show();
+        }
+
+        if (process.argv.includes("--show-setup")) {
+            setupWindow.show();
         }
 
         if (process.argv.includes("--test-toast")) {
@@ -95,9 +104,13 @@ async function startApp(): Promise<void> {
         });
         powerMonitor.on("resume", () => core.onWake());
 
-        // The sign-in window shows only without a Claude Code login, or when the user asks for it
-        if ((login == null || isSignInRequested) && !webSignIn.getIsSignedIn()) {
-            if (await webSignIn.openSignInWindow()) {
+        // The first launch opens setup, which handles signing in; later, the sign-in window shows only without a
+        // Claude Code login, or when the user asks for it
+        if (!setupWindow.getIsDone()) {
+            setupWindow.show();
+        }
+        else if ((login == null || isSignInRequested) && !webSignIn.getIsSignedIn()) {
+            if ((await webSignIn.openSignInWindow()) == SignInResult.SignedIn) {
                 await core.pollNow();
             }
         }
