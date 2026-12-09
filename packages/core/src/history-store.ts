@@ -6,6 +6,8 @@ import type { StatementSync } from "node:sqlite";
 import { createAlertState } from "./alert-rules.ts";
 import type { LimitAlertState } from "./alert-rules.ts";
 import type { SessionState } from "./session-measure.ts";
+import { createToastState } from "./toast-rules.ts";
+import type { ToastLevelState } from "./toast-rules.ts";
 import type { PatternPoint } from "./usage-patterns.ts";
 import type { Account, LimitReading, SurfaceShare, UsageReading } from "./types.ts";
 
@@ -219,6 +221,18 @@ export class HistoryStore {
         return points;
     }
 
+    // Whether the limit ever showed any use, in raw readings or the hourly averages kept after 90 days
+    public getHasUsedLimit(accountID: string, limitKey: string): boolean {
+        let row: Row | undefined = this.prepare(`
+            SELECT 1 AS used FROM readings WHERE account_id = ? AND limit_key = ? AND percent > 0
+            UNION ALL
+            SELECT 1 AS used FROM hourly_averages WHERE account_id = ? AND limit_key = ? AND max_percent > 0
+            LIMIT 1;
+        `).get(accountID, limitKey, accountID, limitKey);
+
+        return row != null;
+    }
+
     public getPatternHistory(accountID: string, limitKey: string, since: number): PatternPoint[] {
         let rows: Row[] = this.prepare(`
             SELECT taken_at, percent, resets_at FROM readings
@@ -304,6 +318,30 @@ export class HistoryStore {
     public saveAlertState(accountID: string, limitKey: string, state: LimitAlertState): void {
         this.prepare("INSERT OR REPLACE INTO alert_states (account_id, limit_key, state_json) VALUES (?, ?, ?);")
             .run(accountID, limitKey, JSON.stringify(state));
+    }
+
+    // Toast levels share the alert table under a "toast:" prefix, so they don't mix with the chat line's levels
+    public getToastState(accountID: string, limitKey: string): ToastLevelState {
+        let row: Row | undefined = this.prepare(`
+            SELECT state_json FROM alert_states WHERE account_id = ? AND limit_key = ?;
+        `).get(accountID, `toast:${limitKey}`);
+        let state: ToastLevelState = createToastState();
+
+        if (row != null) {
+            try {
+                state = { ...state, ...(JSON.parse(String(row.state_json)) as ToastLevelState) };
+            }
+            catch (error) {
+                state = createToastState();
+            }
+        }
+
+        return state;
+    }
+
+    public saveToastState(accountID: string, limitKey: string, state: ToastLevelState): void {
+        this.prepare("INSERT OR REPLACE INTO alert_states (account_id, limit_key, state_json) VALUES (?, ?, ?);")
+            .run(accountID, `toast:${limitKey}`, JSON.stringify(state));
     }
 
     // ********** Claude Code Sessions **********

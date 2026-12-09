@@ -1,4 +1,4 @@
-export { ALERT_LEVELS, createAlertState, evaluateAlerts, evaluateLimit } from "./alert-rules.ts";
+export { createAlertState, evaluateAlerts, evaluateLimit } from "./alert-rules.ts";
 export type {
     AlertDecision,
     AlertSettings,
@@ -13,8 +13,8 @@ export type { PercentPoint } from "./history-store.ts";
 export { LocalAPI } from "./local-api.ts";
 export type { APIDetails } from "./local-api.ts";
 export { getClaudeAccountFile, getClaudeConfigDir, getDefaultDataDir } from "./paths.ts";
-export { DataSource, DEFAULT_SETTINGS, getAlertSettings, mergeSettings } from "./settings.ts";
-export type { Settings } from "./settings.ts";
+export { DataSource, DEFAULT_SETTINGS, getAlertSettings, getEnabledLevels, mergeSettings } from "./settings.ts";
+export type { LevelSlot, Settings } from "./settings.ts";
 export { mergeStatusLine, parseStatusLineLimits } from "./status-line-input.ts";
 export type { StatusLineLimit } from "./status-line-input.ts";
 export { LimitKind, StaleReason, UsageSource } from "./types.ts";
@@ -33,12 +33,20 @@ export { FetchOutcome, fetchOAuthUsage, readUsageResponse } from "./usage-client
 export type { FetchOutcomeValue, FetchResult, UsageResponse } from "./usage-client.ts";
 export type { WebFetchResult, WebUsageSource } from "./web-source.ts";
 export { UsageCore } from "./usage-core.ts";
-export type { StatusLineResult, UsageListener } from "./usage-core.ts";
+export type { AlertListener, StatusLineResult, UsageListener } from "./usage-core.ts";
+export { AlertKind, checkToastLevels, createToastState } from "./toast-rules.ts";
+export type { ToastLevelState, UsageAlert } from "./toast-rules.ts";
 export { buildChatUsage } from "./chat-usage.ts";
 export type { ChatUsage, LimitUsage, TaskRise } from "./chat-usage.ts";
 export { buildLimitPattern } from "./usage-patterns.ts";
 export type { LimitPattern } from "./usage-patterns.ts";
 export { createSessionState, measureSession } from "./session-measure.ts";
 export type { SessionRise, SessionState } from "./session-measure.ts";
-export { formatSessionContext, formatStatusLine, formatTime, formatUsageLine } from "./usage-line.ts";
+export {
+    formatResetPhrase,
+    formatSessionContext,
+    formatStatusLine,
+    formatTime,
+    formatUsageLine
+} from "./usage-line.ts";
 export { getLimitKey, getLimitLabel, oauthUsageSchema, parseTime, tryParseOAuthUsage } from "./usage-schema.ts";

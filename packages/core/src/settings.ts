@@ -1,20 +1,34 @@
 import type { AlertSettings } from "./alert-rules.ts";
 
-// Settings from section 13 of the plan; usage and context tracking are always on, so they aren't here
+// A level the user can change and switch off, such as "a line at 40%"
+export type LevelSlot = {
+    level: number;
+    isEnabled: boolean;
+};
+
+// Settings from section 13 of the plan; usage and context tracking are always on, so they aren't here.
+// Every level is a setting with a default, so nothing the user sees is fixed
 export type Settings = {
     isClaudeCodeLineEnabled: boolean;
     isDesktopChatLineEnabled: boolean;
     isDesktopChatAutoCheckEnabled: boolean;
     isFableShown: boolean;
-    isLine40Enabled: boolean;
-    isLine60Enabled: boolean;
-    jumpSize: number;
+    lineSlots: LevelSlot[];
+    headsUpSlots: LevelSlot[];
     isEveryMessageEnabled: boolean;
-    headsUpLevels: number[];
+    everyMessageLevel: number;
+    isJumpLineEnabled: boolean;
+    jumpSize: number;
+    jumpFloor: number;
     isQuickNoteEnabled: boolean;
     quickNoteSize: number;
     isTrayToastEnabled: boolean;
-    toastLevels: number[];
+    toastSlots: LevelSlot[];
+    subagentWarningLevel: number;
+    menuWeeklySwitchLevel: number;
+    pausedUntil: number | null;
+    menuLimitKey: string | null;
+    theme: string;
     quietHoursStart: string | null;
     quietHoursEnd: string | null;
     isPaceAlertEnabled: boolean;
@@ -37,21 +51,29 @@ export const DataSource = {
     SignInOnly: "signInOnly"
 } as const;
 
-// Null means "decide from what's found": an existing status line, or whether credits are on
+// Null means "decide from what's found": an existing status line, whether credits are on, or (for menuLimitKey)
+// whichever limit is most used
 export const DEFAULT_SETTINGS: Settings = {
     isClaudeCodeLineEnabled: true,
     isDesktopChatLineEnabled: true,
     isDesktopChatAutoCheckEnabled: true,
     isFableShown: true,
-    isLine40Enabled: true,
-    isLine60Enabled: true,
-    jumpSize: 15,
+    lineSlots: [{ level: 40, isEnabled: true }, { level: 60, isEnabled: true }],
+    headsUpSlots: [{ level: 75, isEnabled: true }, { level: 90, isEnabled: true }],
     isEveryMessageEnabled: true,
-    headsUpLevels: [75, 90],
+    everyMessageLevel: 90,
+    isJumpLineEnabled: true,
+    jumpSize: 15,
+    jumpFloor: 60,
     isQuickNoteEnabled: true,
     quickNoteSize: 20,
     isTrayToastEnabled: true,
-    toastLevels: [75, 90],
+    toastSlots: [{ level: 50, isEnabled: false }, { level: 75, isEnabled: true }, { level: 90, isEnabled: true }],
+    subagentWarningLevel: 75,
+    menuWeeklySwitchLevel: 90,
+    pausedUntil: null,
+    menuLimitKey: null,
+    theme: "light",
     quietHoursStart: "23:00",
     quietHoursEnd: "08:00",
     isPaceAlertEnabled: true,
@@ -69,31 +91,90 @@ export const DEFAULT_SETTINGS: Settings = {
     dataSource: DataSource.ClaudeCodeFirst
 };
 
+// The values of the slots that are switched on
+export function getEnabledLevels(slots: LevelSlot[]): number[] {
+    let levels: number[] = [];
+
+    for (let i = 0; i < slots.length; i++) {
+        if (slots[i]!.isEnabled) {
+            levels.push(slots[i]!.level);
+        }
+    }
+
+    return levels;
+}
+
 export function getAlertSettings(settings: Settings): AlertSettings {
     return {
-        isLine40Enabled: settings.isLine40Enabled,
-        isLine60Enabled: settings.isLine60Enabled,
-        headsUpLevels: settings.headsUpLevels,
-        jumpSize: settings.jumpSize,
+        lineLevels: getEnabledLevels(settings.lineSlots),
+        headsUpLevels: getEnabledLevels(settings.headsUpSlots),
         isEveryMessageEnabled: settings.isEveryMessageEnabled,
+        everyMessageLevel: settings.everyMessageLevel,
+        isJumpLineEnabled: settings.isJumpLineEnabled,
+        jumpSize: settings.jumpSize,
+        jumpFloor: settings.jumpFloor,
         isQuickNoteEnabled: settings.isQuickNoteEnabled,
         quickNoteSize: settings.quickNoteSize
     };
 }
 
-// Keep stored values only when their type matches the default, so a bad file can't break the app
+// ********** Checking Stored Values **********
+
+// Percentages the user can set: levels and sizes from 1 to 100, and the jump floor from 0
+function getIsValidPercent(key: string, value: number): boolean {
+    let minimum: number = 1;
+
+    if (key == "jumpFloor") {
+        minimum = 0;
+    }
+
+    return Number.isFinite(value) && value >= minimum && value <= 100;
+}
+
+// A slot list must keep the default's length, with a valid level and switch in every slot
+function getIsValidSlots(value: unknown, defaultSlots: LevelSlot[]): boolean {
+    let isValid: boolean = Array.isArray(value) && value.length == defaultSlots.length;
+
+    if (isValid) {
+        for (let i = 0; i < (value as unknown[]).length; i++) {
+            let slot: unknown = (value as unknown[])[i];
+            let isSlot: boolean = slot != null && typeof slot === "object"
+                && typeof (slot as LevelSlot).level === "number" && getIsValidPercent("", (slot as LevelSlot).level)
+                && typeof (slot as LevelSlot).isEnabled === "boolean";
+
+            isValid = isValid && isSlot;
+        }
+    }
+
+    return isValid;
+}
+
+function getIsValidValue(key: string, value: unknown, defaultValue: unknown): boolean {
+    let isSameType: boolean = value !== undefined
+        && (typeof value === typeof defaultValue || defaultValue === null || value === null)
+        && Array.isArray(value) === Array.isArray(defaultValue);
+    let isValid: boolean = isSameType;
+    let isPercentSetting: boolean = /(Level|Size|Floor)$/.test(key);
+
+    if (isSameType && key.endsWith("Slots")) {
+        isValid = getIsValidSlots(value, defaultValue as LevelSlot[]);
+    }
+    else if (isSameType && isPercentSetting && typeof value === "number") {
+        isValid = getIsValidPercent(key, value);
+    }
+
+    return isValid;
+}
+
+// Keep stored values only when they're valid, so a bad value can't break the app; anything else uses its default
 export function mergeSettings(stored: Record<string, unknown>): Settings {
     let merged: Record<string, unknown> = { ...DEFAULT_SETTINGS };
 
     for (let key in DEFAULT_SETTINGS) {
         let defaultValue: unknown = (DEFAULT_SETTINGS as Record<string, unknown>)[key];
-        let value: unknown = stored[key];
-        let isSameType: boolean = value !== undefined
-            && (typeof value === typeof defaultValue || defaultValue === null || value === null)
-            && Array.isArray(value) === Array.isArray(defaultValue);
 
-        if (isSameType) {
-            merged[key] = value;
+        if (getIsValidValue(key, stored[key], defaultValue)) {
+            merged[key] = stored[key];
         }
     }
 

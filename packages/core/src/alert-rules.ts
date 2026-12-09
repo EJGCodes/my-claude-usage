@@ -1,22 +1,20 @@
 // Alert rules from section 5 of the plan: decide when a usage line is shown; they never affect tracking
 
-export const ALERT_LEVELS: number[] = [40, 60, 75, 90];
-
-const JUMP_FLOOR = 60;
-const EVERY_MESSAGE_LEVEL = 90;
-
 // A window counts as new when its reset time moves by more than this
 const RESET_TOLERANCE = 5 * 60 * 1000;
 
 // Scoped limits can have no reset time, so a drop this large also counts as a new window
 const RESET_DROP = 10;
 
+// Levels are the ones the user has switched on; defaults are lines at 40% and 60% and "Heads up!" at 75% and 90%
 export type AlertSettings = {
-    isLine40Enabled: boolean;
-    isLine60Enabled: boolean;
+    lineLevels: number[];
     headsUpLevels: number[];
-    jumpSize: number;
     isEveryMessageEnabled: boolean;
+    everyMessageLevel: number;
+    isJumpLineEnabled: boolean;
+    jumpSize: number;
+    jumpFloor: number;
     isQuickNoteEnabled: boolean;
     quickNoteSize: number;
 };
@@ -94,24 +92,11 @@ function advanceWindow(state: LimitAlertState, input: LimitAlertInput, now: numb
 
 // ********** Rules **********
 
-function getIsLevelEnabled(level: number, settings: AlertSettings): boolean {
-    let isEnabled: boolean = false;
+// Every switched-on level once, lowest first
+function getLevels(settings: AlertSettings): number[] {
+    let levels: number[] = [...new Set([...settings.lineLevels, ...settings.headsUpLevels])];
 
-    switch (level) {
-        case 40:
-            isEnabled = settings.isLine40Enabled;
-            break;
-
-        case 60:
-            isEnabled = settings.isLine60Enabled;
-            break;
-
-        default:
-            isEnabled = settings.headsUpLevels.includes(level);
-            break;
-    }
-
-    return isEnabled;
+    return levels.sort((a, b) => a - b);
 }
 
 // Evaluates one limit; levels crossed since the last line fire once each, even several at a time
@@ -127,22 +112,21 @@ export function evaluateLimit(input: LimitAlertInput, previous: LimitAlertState,
         state: state
     };
 
-    for (let i = 0; i < ALERT_LEVELS.length; i++) {
-        let level: number = ALERT_LEVELS[i]!;
+    let levels: number[] = getLevels(settings);
+
+    for (let i = 0; i < levels.length; i++) {
+        let level: number = levels[i]!;
         let isNewlyCrossed: boolean = input.percent >= level && !state.firedLevels.includes(level);
 
         if (isNewlyCrossed) {
             state.firedLevels.push(level);
-
-            if (getIsLevelEnabled(level, settings)) {
-                result.shouldShow = true;
-                result.isHeadsUp = result.isHeadsUp || level >= 75;
-            }
+            result.shouldShow = true;
+            result.isHeadsUp = result.isHeadsUp || settings.headsUpLevels.includes(level);
         }
     }
 
-    let hasJumped: boolean = input.jumpRise != null && input.jumpRise >= settings.jumpSize
-        && input.percent >= JUMP_FLOOR;
+    let hasJumped: boolean = settings.isJumpLineEnabled && input.jumpRise != null
+        && input.jumpRise >= settings.jumpSize && input.percent >= settings.jumpFloor;
     let isQuickNote: boolean = settings.isQuickNoteEnabled && input.quickNoteRise != null
         && input.quickNoteRise >= settings.quickNoteSize;
 
@@ -160,7 +144,7 @@ export function evaluateLimit(input: LimitAlertInput, previous: LimitAlertState,
         state.lastJumpAt = now;
     }
 
-    if (input.percent >= EVERY_MESSAGE_LEVEL && settings.isEveryMessageEnabled) {
+    if (input.percent >= settings.everyMessageLevel && settings.isEveryMessageEnabled) {
         result.shouldShow = true;
     }
 

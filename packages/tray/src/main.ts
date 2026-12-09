@@ -1,17 +1,52 @@
+import path from "node:path";
+
 import { app, powerMonitor } from "electron";
 
 import { getDefaultDataDir, LocalAPI, readClaudeCodeLogin, UsageCore } from "@mcu/core";
-import type { ClaudeCodeLogin } from "@mcu/core";
+import type { ClaudeCodeLogin, Settings } from "@mcu/core";
 
+import { APP_ID } from "./app-identity.ts";
+import { Notifier } from "./notifier.ts";
+import { TrayMenu } from "./tray-menu.ts";
+import { SettingsWindow } from "./settings-window.ts";
+import { UsageWindow } from "./usage-window.ts";
 import { WebSignIn } from "./web-sign-in.ts";
 
-// The tray app's main process; for now it hosts the core and the claude.ai sign-in (the tray itself is step 6)
+// The tray app's main process: it hosts the core, the claude.ai sign-in, the tray menu, & toasts
+
+const APP_DIR = path.join(import.meta.dirname, "..");
+const ASSET_DIR = path.join(APP_DIR, "assets");
+
+// The installed app registers itself to start at login when the setting is on; development runs don't
+function applyLoginItem(settings: Settings): void {
+    if (app.isPackaged) {
+        app.setLoginItemSettings({ openAtLogin: settings.isStartAtLoginEnabled });
+    }
+}
+
+// Windows picks the right size for the display from the .ico; other systems use the PNG and its @ scale versions
+function getTrayIconPath(): string {
+    let fileName: string = "tray.png";
+
+    if (process.platform == "win32") {
+        fileName = "tray.ico";
+    }
+
+    return path.join(ASSET_DIR, fileName);
+}
+
+// Development aid: a sample notification, to check that Windows delivers them
+function showTestToast(notifier: Notifier, core: UsageCore): void {
+    notifier.tryShow({ kind: "test", title: "My Claude Usage", body: "This is a test notification." },
+                     core.getSettings());
+}
 
 async function startApp(): Promise<void> {
     let dataDir: string = getDefaultDataDir();
     let core: UsageCore = new UsageCore(dataDir);
     let api: LocalAPI = new LocalAPI(core, dataDir);
     let webSignIn: WebSignIn = new WebSignIn();
+    let notifier: Notifier = new Notifier(path.join(ASSET_DIR, "icon-64.png"));
     let login: ClaudeCodeLogin | null = await readClaudeCodeLogin();
     let isSignInRequested: boolean = process.argv.includes("--sign-in");
 
@@ -19,7 +54,45 @@ async function startApp(): Promise<void> {
     core.setWebSource(webSignIn);
 
     if (await api.start()) {
+        let usageWindow: UsageWindow = new UsageWindow(core, APP_DIR);
+        let settingsWindow: SettingsWindow = new SettingsWindow(core, APP_DIR);
+        let menu: TrayMenu = new TrayMenu(core, webSignIn, getTrayIconPath(), (bounds) => usageWindow.toggle(bounds),
+                                          () => settingsWindow.show());
+
+        core.subscribe(() => {
+            menu.refresh();
+            usageWindow.sendData();
+            settingsWindow.sendData();
+        });
+        core.subscribeAlerts((alert) => notifier.tryShow(alert, core.getSettings()));
+        menu.refresh();
+        applyLoginItem(core.getSettings());
+
         await core.start();
+        menu.refresh();
+
+        // Development aids: open the usage panel or the settings window right away
+        if (process.argv.includes("--show-usage")) {
+            usageWindow.toggle(menu.getBounds());
+        }
+
+        if (process.argv.includes("--show-settings")) {
+            settingsWindow.show();
+        }
+
+        if (process.argv.includes("--test-toast")) {
+            showTestToast(notifier, core);
+        }
+
+        // Starting the app again, such as from the Start Menu, opens Settings in the copy that's running
+        app.on("second-instance", (_event, argv) => {
+            if (argv.includes("--test-toast")) {
+                showTestToast(notifier, core);
+            }
+            else {
+                settingsWindow.show();
+            }
+        });
         powerMonitor.on("resume", () => core.onWake());
 
         // The sign-in window shows only without a Claude Code login, or when the user asks for it
@@ -42,6 +115,12 @@ async function startApp(): Promise<void> {
 
 // One copy at a time, so two cores never poll with the same login
 if (app.requestSingleInstanceLock()) {
+    // The installed app needs its ID for notifications. A development run leaves it out: Windows would match the ID
+    // to Electron's own program and show Electron's icon on the taskbar instead of the app's
+    if (app.isPackaged) {
+        app.setAppUserModelId(APP_ID);
+    }
+
     // The core keeps running in the background with no windows open
     app.on("window-all-closed", () => {});
     app.whenReady().then(() => startApp());

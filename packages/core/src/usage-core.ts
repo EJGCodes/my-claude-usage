@@ -7,7 +7,7 @@ import { getIsLoginExpired, readClaudeCodeAccount, readClaudeCodeLogin } from ".
 import type { ClaudeCodeLogin } from "./credentials.ts";
 import { GLOBAL_ACCOUNT, HistoryStore } from "./history-store.ts";
 import type { PercentPoint } from "./history-store.ts";
-import { DataSource, getAlertSettings, mergeSettings } from "./settings.ts";
+import { DataSource, getAlertSettings, getEnabledLevels, mergeSettings } from "./settings.ts";
 import type { Settings } from "./settings.ts";
 import { mergeStatusLine, parseStatusLineLimits } from "./status-line-input.ts";
 import type { StatusLineLimit } from "./status-line-input.ts";
@@ -23,7 +23,15 @@ import type { Forecast } from "./forecast.ts";
 import type { LimitPattern, PatternPoint } from "./usage-patterns.ts";
 import { createSessionState, measureSession } from "./session-measure.ts";
 import type { SessionRise, SessionState } from "./session-measure.ts";
-import { formatSessionContext, formatStatusLine, formatUsageLine, pickRandomPhrasing } from "./usage-line.ts";
+import {
+    formatQuickNote,
+    formatSessionContext,
+    formatStatusLine,
+    formatUsageLine,
+    pickRandomPhrasing
+} from "./usage-line.ts";
+import { AlertKind, buildLevelAlert, checkToastLevels } from "./toast-rules.ts";
+import type { ToastCheck, UsageAlert } from "./toast-rules.ts";
 import type { WebFetchResult, WebUsageSource } from "./web-source.ts";
 
 const MINUTE = 60 * 1000;
@@ -37,13 +45,13 @@ const HEARTBEAT_INTERVAL = 30 * 1000;
 const PRUNE_INTERVAL = 24 * 60 * MINUTE;
 const STATUS_LINE_SAVE_GAP = MINUTE;
 const VIEW_VERSION = 1;
-const SUBAGENT_WARNING_LEVEL = 75;
 const PATTERN_DAYS = 90;
 
 // A heartbeat gap this long means the computer slept
 const WAKE_GAP = 3 * HEARTBEAT_INTERVAL;
 
 export type UsageListener = (view: UsageView) => void;
+export type AlertListener = (alert: UsageAlert) => void;
 
 export type StatusLineResult = {
     isShown: boolean | null;
@@ -57,6 +65,7 @@ export class UsageCore {
     private store: HistoryStore;
     private settings: Settings;
     private listeners: UsageListener[] = [];
+    private alertListeners: AlertListener[] = [];
 
     public constructor(dataDir: string) {
         this.dataDir = dataDir;
@@ -135,6 +144,7 @@ export class UsageCore {
         this.latest = reading;
         this.lastCheckAt = reading.takenAt;
         this.staleReason = StaleReason.None;
+        this.checkToastLevels(accountID);
     }
 
     // Takes the stdin JSON Claude Code gives the status line; it costs no request, so it eases polling
@@ -440,6 +450,10 @@ export class UsageCore {
 
         if (isTakingLine && isRoutineAllowed) {
             decision = this.takeChatDecision();
+
+            if (decision != null) {
+                this.emitQuickNote("That task", decision);
+            }
         }
 
         if (this.latest != null) {
@@ -593,6 +607,8 @@ export class UsageCore {
             }
 
             // The user hears about a subagent warning even when the usage line itself is off
+            this.emitQuickNote("This session", decision);
+
             if (isLineDue || state.pendingWarning != null) {
                 message = formatUsageLine({
                     subject: "This session",
@@ -629,7 +645,9 @@ export class UsageCore {
             }
         }
 
-        if (this.settings.isSubagentWarningEnabled && highest != null && highest.percent >= SUBAGENT_WARNING_LEVEL) {
+        let isHighEnough: boolean = highest != null && highest.percent >= this.settings.subagentWarningLevel;
+
+        if (this.settings.isSubagentWarningEnabled && highest != null && isHighEnough) {
             let name: string = highest.label;
             let percent: number = Math.round(highest.percent);
             let state: SessionState | null = this.store.getSession(sessionID);
@@ -653,6 +671,17 @@ export class UsageCore {
         }
 
         return note;
+    }
+
+    // For the tray: verified Ultra accounts show Fable in the menu once they've used it
+    public getHasUsedLimit(limitKey: string): boolean {
+        let hasUsed: boolean = false;
+
+        if (this.account != null) {
+            hasUsed = this.store.getHasUsedLimit(this.account.accountID, limitKey);
+        }
+
+        return hasUsed;
     }
 
     // ********** Settings **********
@@ -749,6 +778,55 @@ export class UsageCore {
             surfaces: this.latest?.surfaces ?? null,
             credits: this.latest?.credits ?? null
         };
+    }
+
+    // ********** Toasts **********
+
+    // The tray shows these as toasts when the user's settings allow it
+    public subscribeAlerts(listener: AlertListener): () => void {
+        this.alertListeners.push(listener);
+
+        return () => {
+            this.alertListeners = this.alertListeners.filter((other) => other != listener);
+        };
+    }
+
+    private emitAlert(alert: UsageAlert): void {
+        for (let i = 0; i < this.alertListeners.length; i++) {
+            try {
+                this.alertListeners[i]!(alert);
+            }
+            catch (error) {
+                console.error(`UsageCore: An alert listener failed: ${(error as Error).message}`);
+            }
+        }
+    }
+
+    // One toast per level per window, for the highest level each new reading crosses
+    private checkToastLevels(accountID: string): void {
+        let limits: LimitReading[] = this.getShownLimits();
+        let now: number = Date.now();
+
+        for (let i = 0; i < limits.length; i++) {
+            let check: ToastCheck = checkToastLevels(limits[i]!, this.store.getToastState(accountID, limits[i]!.key),
+                                                     getEnabledLevels(this.settings.toastSlots));
+
+            this.store.saveToastState(accountID, limits[i]!.key, check.state);
+
+            if (check.level != null) {
+                this.emitAlert(buildLevelAlert(limits[i]!, check.level, now));
+            }
+        }
+    }
+
+    private emitQuickNote(subject: string, decision: AlertDecision): void {
+        if (decision.isQuickNote && this.settings.isQuickNoteEnabled) {
+            this.emitAlert({
+                kind: AlertKind.QuickNote,
+                title: "Quick Note",
+                body: formatQuickNote(subject, this.getShownLimits(), decision, pickRandomPhrasing)
+            });
+        }
     }
 
     // ********** Updates **********

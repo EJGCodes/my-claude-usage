@@ -1,0 +1,249 @@
+import path from "node:path";
+
+import { BrowserWindow, ipcMain, screen, systemPreferences } from "electron";
+import type { Rectangle } from "electron";
+
+import { formatResetPhrase } from "@mcu/core";
+import type { ChatUsage, LimitUsage, LimitView, Settings, UsageCore, UsageView } from "@mcu/core";
+
+// The usage panel that opens above the tray icon on a left click
+
+const WIDTH = 340;
+const START_HEIGHT = 260;
+const EDGE_GAP = 8;
+
+// Opening and closing fade at the same speed, per the motion rules; with reduced motion they're instant
+const FADE_DURATION = 180;
+const FADE_STEP = 15;
+
+export type PanelLimit = {
+    title: string;
+    percent: number;
+    details: string;
+    pace: string | null;
+};
+
+export type PanelData = {
+    limits: PanelLimit[];
+    lastCheck: string | null;
+    isStale: boolean;
+    theme: string;
+};
+
+// "in about 17 minutes, around 9:47 pm" from the core becomes a sentence; other answers get one too
+function describePace(runsOut: string | null): string | null {
+    let pace: string | null = null;
+
+    if (runsOut != null && runsOut.startsWith("in ")) {
+        pace = `At this pace, it runs out ${runsOut}.`;
+    }
+    else if (runsOut != null && runsOut.startsWith("not before")) {
+        pace = "At this pace, it won't run out before it resets.";
+    }
+
+    return pace;
+}
+
+// "58% used, resets at 11:40 pm" or "58% used, resets on Sunday at 8:00 am"
+function describeLimit(limit: LimitView, usage: LimitUsage | undefined): PanelLimit {
+    let details: string = `${Math.round(limit.percent)}% used`;
+
+    if (limit.resetsAt != null) {
+        details = `${details}, resets ${formatResetPhrase(Date.parse(limit.resetsAt), Date.now())}`;
+    }
+
+    return {
+        title: `${limit.label} limit`,
+        percent: limit.percent,
+        details: details,
+        pace: describePace(usage?.runsOut ?? null)
+    };
+}
+
+export class UsageWindow {
+    private core: UsageCore;
+    private window: BrowserWindow | null = null;
+    private preloadPath: string;
+    private pagePath: string;
+
+    public constructor(core: UsageCore, appDir: string) {
+        this.core = core;
+        this.preloadPath = path.join(appDir, "dist", "preload.cjs");
+        this.pagePath = path.join(appDir, "ui", "usage.html");
+
+        ipcMain.on("mcu:hide", () => this.hide());
+        ipcMain.on("mcu:set-height", (_event, height: unknown) => this.setHeight(height));
+        ipcMain.on("mcu:set-theme", (_event, theme: unknown) => this.setTheme(theme));
+        ipcMain.on("mcu:ready", () => this.sendData());
+    }
+
+    // ********** Data **********
+
+    private buildData(): PanelData {
+        let view: UsageView = this.core.getView();
+        let usage: ChatUsage | null = this.core.getChatUsage(false, false);
+        let settings: Settings = this.core.getSettings();
+        let limits: PanelLimit[] = [];
+        let lastCheck: string | null = null;
+
+        // Both lists come from the same shown limits in the same order
+        for (let i = 0; i < view.limits.length; i++) {
+            limits.push(describeLimit(view.limits[i]!, usage?.limits[i]));
+        }
+
+        if (usage != null) {
+            lastCheck = usage.lastCheck;
+        }
+
+        return { limits: limits, lastCheck: lastCheck, isStale: view.isStale, theme: settings.theme };
+    }
+
+    public sendData(): void {
+        if (this.window != null && !this.window.isDestroyed()) {
+            this.window.webContents.send("mcu:panel", this.buildData());
+        }
+    }
+
+    private setTheme(theme: unknown): void {
+        if (theme === "light" || theme === "dark") {
+            this.core.updateSettings({ theme: theme });
+            this.sendData();
+        }
+    }
+
+    // ********** Window **********
+
+    private createWindow(): BrowserWindow {
+        let window: BrowserWindow = new BrowserWindow({
+            width: WIDTH,
+            height: START_HEIGHT,
+            show: false,
+            frame: false,
+            resizable: false,
+            movable: false,
+            minimizable: false,
+            maximizable: false,
+            fullscreenable: false,
+            skipTaskbar: true,
+            alwaysOnTop: true,
+            backgroundColor: "#ffffff",
+            title: "My Claude Usage",
+            webPreferences: {
+                preload: this.preloadPath,
+                contextIsolation: true,
+                sandbox: true,
+                nodeIntegration: false
+            }
+        });
+
+        window.on("blur", () => this.hide());
+        window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+        window.webContents.on("will-navigate", (event) => event.preventDefault());
+        window.loadFile(this.pagePath);
+        return window;
+    }
+
+    // Above the tray icon on a bottom taskbar, below it on a top one, always inside the screen's work area
+    private placeNear(trayBounds: Rectangle): void {
+        let window: BrowserWindow = this.window!;
+        let size: number[] = window.getSize();
+        let area: Rectangle = screen.getDisplayNearestPoint({ x: trayBounds.x, y: trayBounds.y }).workArea;
+        let x: number = Math.round(trayBounds.x + (trayBounds.width / 2) - (size[0]! / 2));
+        let y: number = trayBounds.y - size[1]! - EDGE_GAP;
+
+        if (trayBounds.y < area.y + (area.height / 2)) {
+            y = trayBounds.y + trayBounds.height + EDGE_GAP;
+        }
+
+        x = Math.min(Math.max(x, area.x + EDGE_GAP), area.x + area.width - size[0]! - EDGE_GAP);
+        y = Math.min(Math.max(y, area.y + EDGE_GAP), area.y + area.height - size[1]! - EDGE_GAP);
+        window.setPosition(x, y);
+    }
+
+    private setHeight(height: unknown): void {
+        if (this.window != null && typeof height === "number" && height > 0 && height < 2000) {
+            let bounds: Rectangle = this.window.getBounds();
+            let newHeight: number = Math.ceil(height);
+            let bottom: number = bounds.y + bounds.height;
+
+            // Keep the edge nearest the tray where it is
+            this.window.setBounds({ x: bounds.x, y: bottom - newHeight, width: bounds.width, height: newHeight });
+        }
+    }
+
+    // ********** Fading **********
+
+    private fadeTimer: NodeJS.Timeout | null = null;
+    private isClosing: boolean = false;
+
+    private stopFade(): void {
+        if (this.fadeTimer != null) {
+            clearInterval(this.fadeTimer);
+            this.fadeTimer = null;
+        }
+    }
+
+    // Moves the window's opacity along an ease-out curve, then calls done
+    private fade(window: BrowserWindow, from: number, to: number, done: () => void): void {
+        let start: number = Date.now();
+
+        this.stopFade();
+
+        if (systemPreferences.getAnimationSettings().prefersReducedMotion) {
+            window.setOpacity(to);
+            done();
+        }
+        else {
+            this.fadeTimer = setInterval(() => {
+                let progress: number = Math.min((Date.now() - start) / FADE_DURATION, 1);
+                let eased: number = 1 - Math.pow(1 - progress, 3);
+
+                if (!window.isDestroyed()) {
+                    window.setOpacity(from + ((to - from) * eased));
+                }
+
+                if (progress >= 1) {
+                    this.stopFade();
+                    done();
+                }
+            }, FADE_STEP);
+        }
+    }
+
+    // ********** Showing **********
+
+    public toggle(trayBounds: Rectangle): void {
+        if (this.window == null || this.window.isDestroyed()) {
+            this.window = this.createWindow();
+        }
+
+        if (this.window.isVisible()) {
+            this.hide();
+        }
+        else {
+            let window: BrowserWindow = this.window;
+
+            this.isClosing = false;
+            this.placeNear(trayBounds);
+            this.sendData();
+            window.setOpacity(0);
+            window.show();
+            window.focus();
+            this.fade(window, 0, 1, () => {});
+        }
+    }
+
+    public hide(): void {
+        let isOpen: boolean = this.window != null && !this.window.isDestroyed() && this.window.isVisible();
+
+        if (isOpen && !this.isClosing) {
+            let window: BrowserWindow = this.window!;
+
+            this.isClosing = true;
+            this.fade(window, window.getOpacity(), 0, () => {
+                window.hide();
+                this.isClosing = false;
+            });
+        }
+    }
+}

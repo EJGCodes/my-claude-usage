@@ -11,11 +11,13 @@ import type {
 } from "../src/alert-rules.ts";
 
 const SETTINGS: AlertSettings = {
-    isLine40Enabled: true,
-    isLine60Enabled: true,
+    lineLevels: [40, 60],
     headsUpLevels: [75, 90],
-    jumpSize: 15,
     isEveryMessageEnabled: true,
+    everyMessageLevel: 90,
+    isJumpLineEnabled: true,
+    jumpSize: 15,
+    jumpFloor: 60,
     isQuickNoteEnabled: true,
     quickNoteSize: 20
 };
@@ -158,6 +160,33 @@ describe("alert rules", () => {
 
         assert.equal(evaluateLimit(makeInput(25, 25), createAlertState(), settings, NOW).isQuickNote, false);
         assert.equal(evaluateLimit(makeInput(25, 25), createAlertState(), disabled, NOW).shouldShow, false);
+    });
+
+    it("shouldUseChangedLevels", () => {
+        let settings: AlertSettings = { ...SETTINGS, lineLevels: [30], headsUpLevels: [70], everyMessageLevel: 95 };
+        let results: LimitAlertResult[] = [];
+        let state: LimitAlertState = createAlertState();
+        let percents: number[] = [25, 31, 45, 71, 92, 96];
+
+        for (let i = 0; i < percents.length; i++) {
+            let result: LimitAlertResult = evaluateLimit(makeInput(percents[i]!, null), state, settings, NOW);
+            results.push(result);
+            state = result.state;
+        }
+
+        assert.deepEqual(results.map((result) => result.shouldShow), [false, true, false, true, false, true]);
+        assert.equal(results[3]!.isHeadsUp, true);
+    });
+
+    it("shouldTurnOffJumpLinesAndMoveTheirFloor", () => {
+        let off: AlertSettings = { ...SETTINGS, isJumpLineEnabled: false };
+        let lower: AlertSettings = { ...SETTINGS, jumpFloor: 30 };
+        let quiet: LimitAlertState = { ...createAlertState(), firedLevels: [40, 60], lastPercent: 50,
+                                       windowResetsAt: RESET };
+
+        assert.equal(evaluateLimit(makeInput(65, 16), quiet, off, NOW).shouldShow, false);
+        assert.equal(evaluateLimit(makeInput(45, 16), quiet, lower, NOW).jump, 16);
+        assert.equal(evaluateLimit(makeInput(45, 16), quiet, SETTINGS, NOW).jump, null);
     });
 
     it("shouldCheckEachLimitSeparatelyAndCombineTheLine", () => {

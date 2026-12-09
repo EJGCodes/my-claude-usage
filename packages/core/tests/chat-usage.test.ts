@@ -14,11 +14,13 @@ const RESET = new Date(2026, 11, 7, 23, 40).getTime();
 const HOUR = 60 * 60 * 1000;
 
 const SETTINGS: AlertSettings = {
-    isLine40Enabled: true,
-    isLine60Enabled: true,
+    lineLevels: [40, 60],
     headsUpLevels: [75, 90],
-    jumpSize: 15,
     isEveryMessageEnabled: true,
+    everyMessageLevel: 90,
+    isJumpLineEnabled: true,
+    jumpSize: 15,
+    jumpFloor: 60,
     isQuickNoteEnabled: true,
     quickNoteSize: 20
 };

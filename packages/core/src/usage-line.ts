@@ -6,11 +6,17 @@ import type { LimitReading } from "./types.ts";
 
 // Text that Claude Code shows the user: the Stop hook's usage line, the status line, & the SessionStart context
 
-const DAY = 24 * 60 * 60 * 1000;
+const MINUTE = 60 * 1000;
+const DAY = 24 * 60 * MINUTE;
+
+// Reset times can arrive a fraction of a second early (11:39:59.9), so times are shown to the nearest minute
+function roundToMinute(time: number): number {
+    return Math.round(time / MINUTE) * MINUTE;
+}
 
 // "1:40 pm" today, "Thu 9:00 am" on another day within a week, "Dec 13, 9:00 am" further out
 export function formatTime(time: number, now: number): string {
-    let date: Date = new Date(time);
+    let date: Date = new Date(roundToMinute(time));
     let clock: string = date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).toLowerCase();
     let isSameDay: boolean = date.toDateString() == new Date(now).toDateString();
     let text: string = clock;
@@ -166,8 +172,8 @@ function joinList(items: string[]): string {
 }
 
 // "at 1:40 pm" today, "tomorrow at 12:19 am", "on Thursday at 9:00 am" within a week, "on Dec 13 at 9:00 am"
-function formatResetPhrase(time: number, now: number): string {
-    let date: Date = new Date(time);
+export function formatResetPhrase(time: number, now: number): string {
+    let date: Date = new Date(roundToMinute(time));
     let clock: string = date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }).toLowerCase();
     let isTomorrow: boolean = date.toDateString() == new Date(now + DAY).toDateString();
     let phrase: string = `at ${clock}`;
@@ -270,6 +276,12 @@ function formatRunOuts(sorted: LimitReading[], forecasts: Map<string, Forecast>,
     return sentences;
 }
 
+// The Quick Note on its own, for a toast or push: "Just so you know, this session used 21% of your 5-hour limit."
+export function formatQuickNote(subject: string, limits: LimitReading[], decision: AlertDecision,
+                                picker: PhrasingPicker): string {
+    return pickPhrasing(QUICK_NOTE_PHRASINGS, picker)(subject, formatRiseList(limits, decision, true));
+}
+
 // Example: "Quick Note: This session took up 21% of your 5-hour limit. Heads up! You've used 78% of your 5-hour
 // limit & 44% of your weekly limit. Of your weekly Fable limit, you have used 12%. Your 5-hour limit resets at
 // 1:40 pm."
@@ -279,8 +291,7 @@ export function formatUsageLine(input: UsageLineInput): string {
     let reset: string | null = formatReset(sorted, input.now, input.picker);
 
     if (input.decision != null && input.decision.isQuickNote) {
-        let quickNotes: string = formatRiseList(input.limits, input.decision, true);
-        sentences.push(pickPhrasing(QUICK_NOTE_PHRASINGS, input.picker)(input.subject, quickNotes));
+        sentences.push(formatQuickNote(input.subject, input.limits, input.decision, input.picker));
     }
 
     if (input.decision != null && input.decision.isHeadsUp) {

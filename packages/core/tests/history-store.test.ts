@@ -64,6 +64,35 @@ describe("history store", () => {
         store.close();
     });
 
+    it("shouldKnowWhetherLimitWasEverUsed", () => {
+        let store: HistoryStore = new HistoryStore(path.join(TEMP_DIR, "used.sqlite"));
+
+        store.saveReading("account", makeReading(1000, 0));
+        assert.equal(store.getHasUsedLimit("account", "session"), false);
+        store.saveReading("account", makeReading(2000, 3));
+        assert.equal(store.getHasUsedLimit("account", "session"), true);
+        assert.equal(store.getHasUsedLimit("account", "weekly_scoped:fable"), false);
+        store.close();
+    });
+
+    it("shouldRejectInvalidLevelSettings", () => {
+        let settings: Settings = mergeSettings({
+            jumpSize: 0,
+            everyMessageLevel: 140,
+            jumpFloor: 0,
+            lineSlots: [{ level: 35, isEnabled: false }, { level: 55, isEnabled: true }],
+            headsUpSlots: [{ level: 75, isEnabled: true }],
+            toastSlots: [75, 90, 50]
+        });
+
+        assert.equal(settings.jumpSize, 15);
+        assert.equal(settings.everyMessageLevel, 90);
+        assert.equal(settings.jumpFloor, 0);
+        assert.deepEqual(settings.lineSlots, [{ level: 35, isEnabled: false }, { level: 55, isEnabled: true }]);
+        assert.equal(settings.headsUpSlots.length, 2);
+        assert.equal(settings.toastSlots[0]!.level, 50);
+    });
+
     it("shouldStoreAlertStatePerLimit", () => {
         let store: HistoryStore = new HistoryStore(path.join(TEMP_DIR, "alerts.sqlite"));
 

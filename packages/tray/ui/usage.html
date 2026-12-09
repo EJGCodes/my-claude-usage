@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en" class="theme-light">
+    <head>
+        <meta charset="utf-8" />
+        <meta http-equiv="Content-Security-Policy"
+              content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'" />
+        <title>My Claude Usage</title>
+        <link rel="stylesheet" href="base.css" />
+        <link rel="stylesheet" href="usage.css" />
+    </head>
+    <body>
+        <header class="panel-header">
+            <h1 class="panel-title">My Claude Usage</h1>
+            <div class="header-actions">
+                <button id="themeToggle" class="icon-button" type="button" aria-label="Switch to dark mode">
+                    <span id="themeIcon" class="icon icon-moon" aria-hidden="true"></span>
+                </button>
+                <button id="closeButton" class="icon-button close-button" type="button" aria-label="Close">
+                    <span class="icon icon-close" aria-hidden="true"></span>
+                </button>
+            </div>
+        </header>
+        <main>
+            <ul id="limitList" class="limit-list" aria-live="polite"></ul>
+            <p id="emptyNote" class="muted-text" hidden="hidden">No usage numbers yet.</p>
+        </main>
+        <footer class="panel-footer">
+            <p id="lastCheck" class="muted-text"></p>
+        </footer>
+        <script type="module" src="../dist/ui/usage.js"></script>
+    </body>
+</html>

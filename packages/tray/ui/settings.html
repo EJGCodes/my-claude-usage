@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en" class="theme-light">
+    <head>
+        <meta charset="utf-8" />
+        <meta http-equiv="Content-Security-Policy"
+              content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'" />
+        <title>My Claude Usage - Settings</title>
+        <link rel="stylesheet" href="base.css" />
+        <link rel="stylesheet" href="settings.css" />
+    </head>
+    <body>
+        <a class="skip-link" href="#settingsMain">Skip to settings</a>
+        <header class="settings-header">
+            <h1 class="settings-title">Settings</h1>
+            <button id="themeToggle" class="icon-button" type="button" aria-label="Switch to dark mode">
+                <span id="themeIcon" class="icon icon-moon" aria-hidden="true"></span>
+            </button>
+        </header>
+
+        <!-- Number controls are built by settings.ts from each data-number or data-slot placeholder -->
+        <main id="settingsMain" class="settings-main">
+            <section class="settings-section" aria-labelledby="linesHeading">
+                <h2 id="linesHeading" class="section-title">Usage lines</h2>
+
+                <div class="subsection">
+                    <h3 class="subsection-title">Where they appear</h3>
+                    <div class="option">
+                        <label class="check-row">
+                            <input type="checkbox" data-setting="isClaudeCodeLineEnabled" />
+                            <span class="row-label">Usage line in Claude Code</span>
+                        </label>
+                        <p class="row-hint">Shown under Claude's reply in the terminal and the Desktop app's Code tab
+                            when one of the rules below calls for it.</p>
+                    </div>
+                    <div class="option">
+                        <label class="check-row">
+                            <input type="checkbox" data-setting="isDesktopChatLineEnabled" />
+                            <span class="row-label">Usage line in Desktop chat</span>
+                        </label>
+                        <p class="row-hint">Claude ends its reply in Claude Desktop chat with your usage when one of
+                            the rules below calls for it.</p>
+                    </div>
+                    <div class="option">
+                        <label class="check-row">
+                            <input type="checkbox" data-setting="isDesktopChatAutoCheckEnabled" />
+                            <span class="row-label">Check usage after every chat reply</span>
+                        </label>
+                        <p class="row-hint">When off, Claude checks only when you ask, which uses less of your limits
+                            but means no automatic lines in chat.</p>
+                    </div>
+                    <div class="option">
+                        <label class="check-row">
+                            <input type="checkbox" data-setting="isFableShown" />
+                            <span class="row-label">Fable in usage lines</span>
+                        </label>
+                        <p class="row-hint">Includes your weekly Fable limit in usage lines, the tray menu, and the
+                            usage panel, on plans that have one.</p>
+                    </div>
+                </div>
+
+                <div class="subsection">
+                    <h3 class="subsection-title">Message Triggers</h3>
+                    <div class="option option-plain">
+                        <p class="row-label group-label">A line when a limit passes</p>
+                        <div data-slot="lineSlots" data-index="0"
+                             data-label="First line" data-name="First line level"></div>
+                        <div data-slot="lineSlots" data-index="1"
+                             data-label="Second line" data-name="Second line level"></div>
+                        <p class="row-hint">One line the first time a limit passes each level, then nothing more
+                            about that level until the limit resets.</p>
+                    </div>
+                    <div class="option option-plain">
+                        <p class="row-label group-label">Start the line with “Heads up!” when a limit passes</p>
+                        <div data-slot="headsUpSlots" data-index="0"
+                             data-label="First “Heads up!”" data-name="First Heads up level"></div>
+                        <div data-slot="headsUpSlots" data-index="1"
+                             data-label="Second “Heads up!”" data-name="Second Heads up level"></div>
+                        <p class="row-hint">The first line past each of these levels opens with “Heads up!”.</p>
+                    </div>
+                    <div class="option">
+                        <label class="check-row">
+                            <input type="checkbox" data-setting="isEveryMessageEnabled" />
+                            <span class="row-label">A line after every message once a limit reaches</span>
+                        </label>
+                        <div data-number="everyMessageLevel" data-name="Every message level"></div>
+                        <p class="row-hint">Close to a limit, every reply ends with your usage.</p>
+                    </div>
+                </div>
+
+                <div class="subsection">
+                    <h3 class="subsection-title">Big tasks</h3>
+                    <div class="option">
+                        <label class="check-row">
+                            <input type="checkbox" data-setting="isJumpLineEnabled" />
+                            <span class="row-label">A line when usage rises by</span>
+                        </label>
+                        <div data-number="jumpSize" data-name="Rise size"></div>
+                        <p class="row-label field-caption">once a limit is past</p>
+                        <div data-number="jumpFloor" data-min="0" data-name="Level where rises start to count"></div>
+                        <p class="row-hint">Measured over the session in Claude Code, and over the last task in chat.
+                            The line says how much was used.</p>
+                    </div>
+                    <div class="option">
+                        <label class="check-row">
+                            <input type="checkbox" data-setting="isQuickNoteEnabled" />
+                            <span class="row-label">Quick Note when one task uses</span>
+                        </label>
+                        <div data-number="quickNoteSize" data-name="Quick Note size"></div>
+                        <p class="row-hint">At any level, the line opens with a note about how much that task took.
+                            In Claude Code it repeats each time the session passes another step of this size.</p>
+                    </div>
+                </div>
+            </section>
+
+            <section class="settings-section" aria-labelledby="notificationsHeading">
+                <h2 id="notificationsHeading" class="section-title">Notifications</h2>
+
+                <div class="subsection">
+                    <h3 class="subsection-title">Desktop notifications</h3>
+                    <div class="option">
+                        <label class="check-row">
+                            <input type="checkbox" data-setting="isTrayToastEnabled" />
+                            <span class="row-label">Desktop notifications</span>
+                        </label>
+                        <p class="row-hint">Windows notifications for the levels below and for Quick Notes, unless
+                            they're paused from the tray menu.</p>
+                    </div>
+                    <div class="option option-plain">
+                        <p class="row-label group-label">Notify when a limit passes</p>
+                        <div data-slot="toastSlots" data-index="0"
+                             data-label="First notification" data-name="First notification level"></div>
+                        <div data-slot="toastSlots" data-index="1"
+                             data-label="Second notification" data-name="Second notification level"></div>
+                        <div data-slot="toastSlots" data-index="2"
+                             data-label="Third notification" data-name="Third notification level"></div>
+                        <p class="row-hint">Each level notifies once per limit, then starts over when the limit
+                            resets. Levels from 75% use the title “Heads up!”.</p>
+                    </div>
+                </div>
+
+                <div class="subsection">
+                    <h3 class="subsection-title">Quiet hours</h3>
+                    <div class="option">
+                        <label class="check-row">
+                            <input id="quietHoursEnabled" type="checkbox" />
+                            <span class="row-label">Quiet hours</span>
+                        </label>
+                        <div class="inline-fields">
+                            <label class="row-label" for="quietHoursStart">From</label>
+                            <input id="quietHoursStart" class="text-input time-input" type="time"
+                                   data-setting="quietHoursStart" />
+                            <label class="row-label" for="quietHoursEnd">to</label>
+                            <input id="quietHoursEnd" class="text-input time-input" type="time"
+                                   data-setting="quietHoursEnd" />
+                        </div>
+                        <p class="row-hint">No desktop notifications between these times. Usage lines in Claude still
+                            appear.</p>
+                    </div>
+                </div>
+            </section>
+
+            <section class="settings-section" aria-labelledby="claudeCodeHeading">
+                <h2 id="claudeCodeHeading" class="section-title">Claude Code</h2>
+
+                <div class="subsection">
+                    <h3 class="subsection-title">Subagents</h3>
+                    <div class="option">
+                        <label class="check-row">
+                            <input type="checkbox" data-setting="isSubagentWarningEnabled" />
+                            <span class="row-label">Warn Claude before subagents once a limit reaches</span>
+                        </label>
+                        <div data-number="subagentWarningLevel" data-name="Subagent warning level"></div>
+                        <p class="row-hint">Claude gets a short note suggesting fewer subagents. It never blocks
+                            them, and you're told after the reply.</p>
+                    </div>
+                </div>
+
+                <div class="subsection">
+                    <h3 class="subsection-title">Status line</h3>
+                    <div class="option">
+                        <label class="check-row">
+                            <input type="checkbox" data-setting="isStatusLineShown" />
+                            <span class="row-label">Show My Claude Usage status line</span>
+                        </label>
+                        <p class="row-hint">Shows your usage under the prompt in the terminal, replacing any status
+                            line you already have. When off, your own status line keeps showing.</p>
+                    </div>
+                </div>
+            </section>
+
+            <section class="settings-section" aria-labelledby="trayHeading">
+                <h2 id="trayHeading" class="section-title">Tray menu</h2>
+
+                <div class="subsection">
+                    <div class="option option-plain">
+                        <label class="row-label group-label" for="menuLimitKey">Limit shown in the menu</label>
+                        <select id="menuLimitKey" class="select-input" data-select="menuLimitKey"></select>
+                        <p class="row-hint">Automatic shows the 5-hour limit and switches to weekly at the level
+                            below. Without a 5-hour limit, it shows Fable once you use it, then weekly.</p>
+                    </div>
+                    <div class="option option-plain">
+                        <p class="row-label group-label">Switch to the weekly limit once it reaches</p>
+                        <div data-number="menuWeeklySwitchLevel" data-name="Weekly switch level"></div>
+                        <p class="row-hint">Only for Automatic, on plans with a 5-hour limit.</p>
+                    </div>
+                </div>
+            </section>
+
+            <section class="settings-section" aria-labelledby="generalHeading">
+                <h2 id="generalHeading" class="section-title">General</h2>
+
+                <div class="subsection">
+                    <h3 class="subsection-title">Startup</h3>
+                    <div class="option">
+                        <label class="check-row">
+                            <input type="checkbox" data-setting="isStartAtLoginEnabled" />
+                            <span class="row-label">Start at login</span>
+                        </label>
+                        <p class="row-hint">Opens in the tray when you sign in to Windows, so usage keeps being
+                            tracked.</p>
+                    </div>
+                </div>
+
+                <div class="subsection">
+                    <h3 class="subsection-title">Usage source</h3>
+                    <fieldset class="option option-plain settings-group">
+                        <legend class="row-label group-label">Where usage comes from</legend>
+                        <label class="check-row">
+                            <input type="radio" name="dataSource" value="claudeCodeFirst" data-setting="dataSource" />
+                            <span>Claude Code's login, with the claude.ai sign-in as a backup</span>
+                        </label>
+                        <label class="check-row">
+                            <input type="radio" name="dataSource" value="signInOnly" data-setting="dataSource" />
+                            <span>The claude.ai sign-in only</span>
+                        </label>
+                        <p class="row-hint">The backup covers times when Claude Code isn't signed in, its login has
+                            expired, or the usage service is busy.</p>
+                    </fieldset>
+                </div>
+
+                <div class="subsection">
+                    <h3 class="subsection-title">History</h3>
+                    <div class="option option-plain">
+                        <button id="clearHistory" class="text-button" type="button">Clear usage history</button>
+                        <p class="row-hint">Deletes the readings stored on this computer, so habits and forecasts
+                            start over. Settings stay.</p>
+                        <p id="clearHistoryResult" class="row-hint" aria-live="polite"></p>
+                    </div>
+                </div>
+            </section>
+
+            <section class="settings-section" aria-labelledby="aboutHeading">
+                <h2 id="aboutHeading" class="section-title">About the app</h2>
+
+                <div class="subsection">
+                    <p id="versionText" class="row-label">Version: My Claude Usage</p>
+                    <p class="row-hint">Tracks your Claude plan limits. Unofficial and not affiliated with
+                        Anthropic.</p>
+                </div>
+
+                <div class="subsection">
+                    <h3 class="subsection-title">Privacy</h3>
+                    <p class="row-hint">Your usage stays on this computer. The app only contacts Anthropic's usage
+                        service and claude.ai, and sends no analytics.</p>
+                </div>
+
+                <div class="subsection">
+                    <h3 class="subsection-title">Licenses</h3>
+                    <p class="row-hint">Open source under the MIT License. Icons from Lucide (ISC License) and Font
+                        Awesome Free (CC BY 4.0).</p>
+                </div>
+            </section>
+        </main>
+        <script type="module" src="../dist/ui/settings.js"></script>
+    </body>
+</html>

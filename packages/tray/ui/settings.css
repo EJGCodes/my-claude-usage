@@ -1,0 +1,342 @@
+/* ********** Window ********** */
+
+body {
+    padding: 0 var(--space-5) var(--space-5);
+}
+
+.skip-link {
+    position: absolute;
+    top: var(--space-2);
+    left: var(--space-2);
+
+    padding: var(--space-2) var(--space-3);
+
+    color: var(--text);
+
+    background: var(--background);
+    border-radius: var(--radius-small);
+
+    transform: translateY(-200%);
+}
+
+.skip-link:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+
+    transform: none;
+}
+
+.settings-header {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+
+    margin: 0 calc(-1 * var(--space-5));
+    padding: var(--space-4) var(--space-5) var(--space-3);
+
+    background: var(--header);
+}
+
+.settings-title {
+    font-size: 1.25rem;
+    font-weight: 600;
+}
+
+/* ********** Sections ********** */
+
+.settings-main {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-5);
+
+    padding-top: var(--space-4);
+}
+
+.settings-section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+
+    padding-bottom: var(--space-5);
+    border-bottom: 1px solid var(--border);
+}
+
+.settings-section:last-child {
+    border-bottom: 0;
+}
+
+.section-title {
+    font-size: 1.0625rem;
+    font-weight: 600;
+}
+
+.subsection {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+}
+
+.subsection-title {
+    margin: var(--space-2) 0 0;
+
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--muted);
+}
+
+/* One setting: its control, any number fields, and the explainer under them */
+.option {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+}
+
+.option .row-hint {
+    margin-top: 0;
+    padding-left: 1.75rem;
+}
+
+.option > .row-label:first-child,
+.option > .row-label:first-child + .row-hint {
+    padding-left: 0;
+}
+
+.field-caption {
+    padding-left: 1.75rem;
+}
+
+/* The line that introduces a group of options: bold, with the same space below as above */
+.group-label {
+    margin-bottom: var(--space-2);
+
+    font-weight: 700;
+    color: var(--text);
+}
+
+legend.group-label {
+    padding: 0;
+}
+
+/* Options that don't start with a checkbox line up on the left edge */
+.option-plain .row-hint,
+.option-plain .number-control,
+.option-plain .field-error {
+    padding-left: 0;
+}
+
+.settings-group {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.row-label {
+    display: block;
+
+    font-size: 0.875rem;
+}
+
+.row-hint {
+    display: block;
+
+    margin-top: var(--space-1);
+
+    font-size: 0.8125rem;
+    color: var(--muted);
+}
+
+/* ********** Controls ********** */
+
+/* The whole row is the click area for its checkbox or radio */
+.check-row {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-3);
+
+    padding: var(--space-1) 0;
+
+    cursor: pointer;
+}
+
+.check-row input {
+    flex-shrink: 0;
+
+    width: 1rem;
+    height: 1rem;
+    margin: 0.125rem 0 0;
+
+    accent-color: var(--fill);
+    cursor: pointer;
+}
+
+.check-row input:focus-visible,
+.text-input:focus-visible,
+.select-input:focus-visible,
+.text-button:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+}
+
+.inline-choices {
+    display: flex;
+    gap: var(--space-5);
+}
+
+.field-row {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+}
+
+.inline-fields {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+
+    padding-left: 1.75rem;
+}
+
+/* A slider and a text box for the same number, kept in sync */
+.number-control {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+
+    padding-left: 1.75rem;
+}
+
+.slot-block {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+}
+
+/* A level's slider lines up with its label, under the checkbox */
+.option-plain .slot-control,
+.option-plain .slot-block .field-error {
+    padding-left: 1.75rem;
+}
+
+.range-input {
+    flex: 1;
+
+    min-width: 6rem;
+    max-width: 16rem;
+
+    accent-color: var(--fill);
+    cursor: pointer;
+}
+
+.range-input:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+}
+
+.range-input:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.option .field-error {
+    padding-left: 1.75rem;
+}
+
+.text-input,
+.select-input {
+    height: 2.25rem;
+    padding: 0 var(--space-2);
+    border: 1px solid var(--border);
+
+    font-family: inherit;
+    font-size: 1rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+
+    background-color: var(--background);
+    border-radius: var(--radius-small);
+
+    transition-property: border-color, background-color;
+    transition-duration: 150ms;
+}
+
+.text-input {
+    width: 5rem;
+}
+
+.time-input {
+    width: 8rem;
+}
+
+.select-input {
+    max-width: 20rem;
+    margin: var(--space-2) 0;
+}
+
+.text-input:hover,
+.select-input:hover {
+    border-color: var(--muted);
+}
+
+.text-input:disabled {
+    color: var(--muted);
+
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.text-input[aria-invalid="true"] {
+    border-color: var(--error);
+}
+
+.unit {
+    color: var(--muted);
+}
+
+.field-error {
+    font-size: 0.8125rem;
+    color: var(--error);
+}
+
+.text-button {
+    align-self: flex-start;
+
+    margin: var(--space-2) 0;
+
+    height: 2.25rem;
+    padding: 0 var(--space-4);
+    border: 1px solid var(--border);
+
+    font-family: inherit;
+    font-size: 0.875rem;
+    color: var(--text);
+
+    background: var(--background);
+    border-radius: var(--radius-medium);
+    cursor: pointer;
+
+    transition-property: background-color, border-color;
+    transition-duration: 150ms;
+}
+
+.text-button:hover {
+    background: var(--hover);
+}
+
+.text-button:active {
+    background: var(--pressed);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .text-input,
+    .select-input,
+    .text-button {
+        transition: none;
+    }
+}

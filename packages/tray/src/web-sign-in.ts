@@ -4,6 +4,8 @@ import type { Session } from "electron";
 import { FetchOutcome, readUsageResponse, UsageSource } from "@mcu/core";
 import type { Account, FetchResult, WebFetchResult, WebUsageSource } from "@mcu/core";
 
+import { applyTaskbarIcon, getAppIconPath } from "./app-identity.ts";
+
 const CLAUDE_URL = "https://claude.ai";
 const LOGIN_URL = "https://claude.ai/login";
 const ORGANIZATIONS_URL = "https://claude.ai/api/organizations";
@@ -180,6 +182,7 @@ export class WebSignIn implements WebUsageSource {
                     height: 760,
                     title: "Sign in to Claude for My Claude Usage",
                     autoHideMenuBar: true,
+                    icon: getAppIconPath(),
                     webPreferences: {
                         session: this.webSession,
                         contextIsolation: true,
@@ -196,6 +199,7 @@ export class WebSignIn implements WebUsageSource {
                 }, SIGN_IN_CHECK_INTERVAL);
 
                 this.signInWindow = window;
+                applyTaskbarIcon(window);
                 window.webContents.setWindowOpenHandler((details) => this.getPopupAction(details.url));
                 window.on("page-title-updated", (event) => event.preventDefault());
 
