@@ -55,9 +55,9 @@ async function startApp(): Promise<void> {
     core.setWebSource(webSignIn);
 
     if (await api.start()) {
-        let usageWindow: UsageWindow = new UsageWindow(core, APP_DIR);
         let setupWindow: SetupWindow = new SetupWindow(core, webSignIn, APP_DIR, dataDir);
         let settingsWindow: SettingsWindow = new SettingsWindow(core, APP_DIR, () => setupWindow.show());
+        let usageWindow: UsageWindow = new UsageWindow(core, APP_DIR, () => settingsWindow.show());
         let menu: TrayMenu = new TrayMenu(core, webSignIn, getTrayIconPath(), {
             onLeftClick: (bounds) => usageWindow.toggle(bounds),
             onOpenSettings: () => settingsWindow.show(),

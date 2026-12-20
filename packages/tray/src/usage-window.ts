@@ -66,7 +66,11 @@ export class UsageWindow {
     private preloadPath: string;
     private pagePath: string;
 
-    public constructor(core: UsageCore, appDir: string) {
+    // Where the user dragged the panel; it reopens there until the app restarts
+    private userPosition: { x: number; y: number } | null = null;
+    private isUserMoving: boolean = false;
+
+    public constructor(core: UsageCore, appDir: string, onOpenSettings: () => void) {
         this.core = core;
         this.preloadPath = path.join(appDir, "dist", "preload.cjs");
         this.pagePath = path.join(appDir, "ui", "usage.html");
@@ -75,6 +79,10 @@ export class UsageWindow {
         ipcMain.on("mcu:set-height", (_event, height: unknown) => this.setHeight(height));
         ipcMain.on("mcu:set-theme", (_event, theme: unknown) => this.setTheme(theme));
         ipcMain.on("mcu:ready", () => this.sendData());
+        ipcMain.on("mcu:open-settings", () => {
+            this.hide();
+            onOpenSettings();
+        });
     }
 
     // ********** Data **********
@@ -120,7 +128,7 @@ export class UsageWindow {
             show: false,
             frame: false,
             resizable: false,
-            movable: false,
+            movable: true,
             minimizable: false,
             maximizable: false,
             fullscreenable: false,
@@ -137,6 +145,18 @@ export class UsageWindow {
         });
 
         window.on("blur", () => this.hide());
+
+        // will-move comes only from the user dragging, not from the app placing the panel
+        window.on("will-move", () => {
+            this.isUserMoving = true;
+        });
+        window.on("moved", () => {
+            if (this.isUserMoving) {
+                let position: number[] = window.getPosition();
+                this.userPosition = { x: position[0]!, y: position[1]! };
+                this.isUserMoving = false;
+            }
+        });
         window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
         window.webContents.on("will-navigate", (event) => event.preventDefault());
         window.loadFile(this.pagePath);
@@ -160,14 +180,29 @@ export class UsageWindow {
         window.setPosition(x, y);
     }
 
+    // Back where the user left it, kept inside the screen in case the displays changed
+    private placeAtUserPosition(position: { x: number; y: number }): void {
+        let window: BrowserWindow = this.window!;
+        let size: number[] = window.getSize();
+        let area: Rectangle = screen.getDisplayNearestPoint(position).workArea;
+        let x: number = Math.min(Math.max(position.x, area.x), area.x + area.width - size[0]!);
+        let y: number = Math.min(Math.max(position.y, area.y), area.y + area.height - size[1]!);
+
+        window.setPosition(x, y);
+    }
+
     private setHeight(height: unknown): void {
         if (this.window != null && typeof height === "number" && height > 0 && height < 2000) {
             let bounds: Rectangle = this.window.getBounds();
             let newHeight: number = Math.ceil(height);
-            let bottom: number = bounds.y + bounds.height;
+            let top: number = bounds.y + bounds.height - newHeight;
 
-            // Keep the edge nearest the tray where it is
-            this.window.setBounds({ x: bounds.x, y: bottom - newHeight, width: bounds.width, height: newHeight });
+            // Next to the tray the bottom edge stays put; once dragged, the top edge does
+            if (this.userPosition != null) {
+                top = bounds.y;
+            }
+
+            this.window.setBounds({ x: bounds.x, y: top, width: bounds.width, height: newHeight });
         }
     }
 
@@ -224,7 +259,14 @@ export class UsageWindow {
             let window: BrowserWindow = this.window;
 
             this.isClosing = false;
-            this.placeNear(trayBounds);
+
+            if (this.userPosition != null) {
+                this.placeAtUserPosition(this.userPosition);
+            }
+            else {
+                this.placeNear(trayBounds);
+            }
+
             this.sendData();
             window.setOpacity(0);
             window.show();

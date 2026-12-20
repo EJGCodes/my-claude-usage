@@ -151,6 +151,13 @@ ul {
     mask-image: url("icons/sun.svg");
 }
 
+.icon-gear {
+    width: 1rem;
+    height: 1rem;
+
+    mask-image: url("icons/gear.svg");
+}
+
 .icon-close {
     width: 0.875rem;
     height: 0.875rem;
@@ -159,12 +166,13 @@ ul {
 }
 
 /* The close button stays quiet until it's pointed at or focused */
-.close-button {
+/* Secondary icon buttons, such as close and settings, stay muted until pointed at */
+.quiet-button {
     color: var(--muted);
 }
 
-.close-button:hover,
-.close-button:focus-visible {
+.quiet-button:hover,
+.quiet-button:focus-visible {
     color: var(--text);
 }
 

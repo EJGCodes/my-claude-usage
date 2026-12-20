@@ -18,6 +18,7 @@ type Bridge = {
     onPanel: (listener: (data: PanelData) => void) => void;
     ready: () => void;
     hide: () => void;
+    openSettings: () => void;
     setHeight: (height: number) => void;
     setTheme: (theme: string) => void;
 };
@@ -97,16 +98,20 @@ function applyTheme(theme: string): void {
     let isDark: boolean = theme == "dark";
     let button: HTMLElement = getElement("themeToggle");
     let icon: HTMLElement = getElement("themeIcon");
+    let label: string = "Switch to dark mode";
 
     currentTheme = theme;
     document.documentElement.className = `theme-${theme}`;
     icon.className = "icon icon-moon";
-    button.setAttribute("aria-label", "Switch to dark mode");
 
     if (isDark) {
         icon.className = "icon icon-sun";
-        button.setAttribute("aria-label", "Switch to light mode");
+        label = "Switch to light mode";
     }
+
+    // The tooltip and the screen-reader label say the same thing
+    button.setAttribute("aria-label", label);
+    button.title = label;
 }
 
 function toggleTheme(): void {
@@ -118,25 +123,6 @@ function toggleTheme(): void {
 
     applyTheme(next);
     bridge.setTheme(next);
-}
-
-// ********** Closing **********
-
-// A short pause before closing, so brushing past the edge doesn't hide the panel
-const LEAVE_DELAY = 400;
-
-let leaveTimer: number | null = null;
-
-function cancelLeave(): void {
-    if (leaveTimer != null) {
-        window.clearTimeout(leaveTimer);
-        leaveTimer = null;
-    }
-}
-
-function startLeave(): void {
-    cancelLeave();
-    leaveTimer = window.setTimeout(() => bridge.hide(), LEAVE_DELAY);
 }
 
 // ********** Lifecycle **********
@@ -158,9 +144,8 @@ document.addEventListener("keydown", (event) => {
     }
 });
 
-document.documentElement.addEventListener("mouseleave", () => startLeave());
-document.documentElement.addEventListener("mouseenter", () => cancelLeave());
 getElement("closeButton").addEventListener("click", () => bridge.hide());
+getElement("settingsButton").addEventListener("click", () => bridge.openSettings());
 getElement("themeToggle").addEventListener("click", () => toggleTheme());
 bridge.onPanel((data) => render(data));
 bridge.ready();

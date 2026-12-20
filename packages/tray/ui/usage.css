@@ -7,17 +7,24 @@ body {
     user-select: none;
 }
 
+/* The header is the handle for dragging the panel around; its buttons still click */
 .panel-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
 
     margin-bottom: var(--space-3);
+
+    -webkit-app-region: drag;
 }
 
 .header-actions {
     display: flex;
     gap: var(--space-1);
+}
+
+.panel-header .icon-button {
+    -webkit-app-region: no-drag;
 }
 
 .panel-title {
@@ -75,6 +82,11 @@ body {
 /* ********** Footer ********** */
 
 .panel-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+
     margin-top: var(--space-4);
     padding-top: var(--space-3);
     border-top: 1px solid var(--border);

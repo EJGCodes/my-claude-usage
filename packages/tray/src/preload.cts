@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld("mcu", {
     },
     ready: () => ipcRenderer.send("mcu:ready"),
     hide: () => ipcRenderer.send("mcu:hide"),
+    openSettings: () => ipcRenderer.send("mcu:open-settings"),
     setHeight: (height: number) => ipcRenderer.send("mcu:set-height", height),
     setTheme: (theme: string) => ipcRenderer.send("mcu:set-theme", theme)
 });
