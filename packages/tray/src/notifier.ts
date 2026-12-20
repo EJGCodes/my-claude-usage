@@ -56,8 +56,8 @@ export class Notifier {
         let isAllowed: boolean = settings.isTrayToastEnabled && !getIsPaused(settings, now.getTime())
             && !getIsQuietTime(settings, now) && Notification.isSupported();
 
-        if (isAllowed && alert.originPid != null) {
-            isAllowed = (await getIsOriginFocused(alert.originPid)) !== true;
+        if (isAllowed && alert.originPids.length > 0) {
+            isAllowed = (await getIsOriginFocused(alert.originPids)) !== true;
         }
 
         if (isAllowed) {

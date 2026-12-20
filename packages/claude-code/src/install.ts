@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { getClaudeConfigDir } from "@mcu/core/paths";
+import type { ScriptRuntime } from "@mcu/core/paths";
 
 import { getInstallStatePath, readInstallState } from "./core-client.ts";
 import type { InstallState } from "./core-client.ts";
@@ -78,9 +79,8 @@ function getIsInstalled(settings: JSONObject): boolean {
     return text.includes(HOOK_SCRIPT) && text.includes(STATUS_LINE_SCRIPT);
 }
 
-// Shows what installing would change, and changes nothing. runtimePath runs the scripts (node, or the app's own
-// runtime through a small launcher)
-export function previewInstall(runtimePath: string): InstallPreview {
+// Shows what installing would change, and changes nothing
+export function previewInstall(runtime: ScriptRuntime): InstallPreview {
     let settingsPath: string = getSettingsPath();
     let settings: JSONObject | null = readSettings(settingsPath);
     let preview: InstallPreview = {
@@ -96,7 +96,7 @@ export function previewInstall(runtimePath: string): InstallPreview {
 
     if (settings != null) {
         let state: InstallState = readInstallState();
-        let result: MergeResult = addOurEntries(settings, buildCommands(runtimePath, getScriptDir()),
+        let result: MergeResult = addOurEntries(settings, buildCommands(runtime, getScriptDir()),
                                                 state.originalStatusLine);
 
         preview.isInstalled = getIsInstalled(settings);
@@ -107,6 +107,13 @@ export function previewInstall(runtimePath: string): InstallPreview {
     }
 
     return preview;
+}
+
+// Everything the app adds to settings.json, whether or not it's there yet
+export function describeInstall(runtime: ScriptRuntime): string {
+    let added: MergeResult = addOurEntries({}, buildCommands(runtime, getScriptDir()), null);
+
+    return `settings.json gets:\n${JSON.stringify(added.settings, null, 2)}`;
 }
 
 // The first copy is the one from before My Claude Usage changed anything, so it's never replaced

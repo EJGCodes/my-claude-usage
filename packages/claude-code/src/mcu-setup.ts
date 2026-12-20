@@ -6,7 +6,7 @@ import type { InstallPreview } from "./install.ts";
 
 function runSetup(): void {
     let action: string | undefined = process.argv[2];
-    let preview: InstallPreview = previewInstall(process.execPath);
+    let preview: InstallPreview = previewInstall({ path: process.execPath, isLauncher: false });
 
     if (!preview.isReadable) {
         console.error(`mcu-setup: ${preview.settingsPath} isn't valid JSON, so it was left alone; fix it and try `

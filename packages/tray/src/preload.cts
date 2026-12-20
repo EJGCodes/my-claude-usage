@@ -28,6 +28,7 @@ contextBridge.exposeInMainWorld("mcuSettings", {
     update: (changes: Record<string, unknown>) => ipcRenderer.invoke("mcu:settings:update", changes),
     clearHistory: () => ipcRenderer.invoke("mcu:history:clear"),
     runSetup: () => ipcRenderer.invoke("mcu:settings:run-setup"),
+    getFileChanges: () => ipcRenderer.invoke("mcu:settings:file-changes"),
     onChanged: (listener: (data: unknown) => void) => {
         ipcRenderer.on("mcu:settings:changed", (_event: unknown, data: unknown) => listener(data));
     }

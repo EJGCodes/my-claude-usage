@@ -1,3 +1,5 @@
+import { showTheme } from "./theme.ts";
+
 // The settings page: builds the number controls, fills every control from the stored settings, and saves each
 // change as it's made
 
@@ -14,11 +16,17 @@ type SettingsData = {
     version: string;
 };
 
+type FileChanges = {
+    claudeCode: string;
+    desktop: string;
+};
+
 type SettingsBridge = {
     get: () => Promise<SettingsData | null>;
     update: (changes: Settings) => Promise<Settings | null>;
     clearHistory: () => Promise<boolean>;
     runSetup: () => Promise<void>;
+    getFileChanges: () => Promise<FileChanges | null>;
     onChanged: (listener: (data: SettingsData) => void) => void;
 };
 
@@ -46,6 +54,7 @@ let panelBridge: PanelBridge = (window as unknown as { mcu: PanelBridge }).mcu;
 let current: Settings = {};
 let numberControls: NumberControl[] = [];
 let controlCount: number = 0;
+let shownTheme: string | null = null;
 
 function getElement<T extends HTMLElement>(id: string): T {
     return document.getElementById(id) as T;
@@ -235,7 +244,7 @@ function fill(data: SettingsData): void {
 
     fillLimitChoices(data);
     fillQuietHours();
-    applyTheme(String(current.theme ?? "light"));
+    showSavedTheme(String(current.theme ?? "light"));
     getElement("versionText").textContent = `Version: My Claude Usage ${data.version}`;
 }
 
@@ -349,20 +358,39 @@ async function onClearHistory(): Promise<void> {
     }
 }
 
+// ********** File Changes **********
+
+async function fillFileChanges(): Promise<void> {
+    let changes: FileChanges | null = await bridge.getFileChanges();
+
+    if (changes != null) {
+        getElement("claudeCodeChanges").textContent = changes.claudeCode;
+        getElement("desktopChanges").textContent = changes.desktop;
+    }
+}
+
 // ********** Theme **********
 
 // The button shows the mode it switches to
-function applyTheme(theme: string): void {
+function applyTheme(theme: string, isFading: boolean): void {
     let button: HTMLElement = getElement("themeToggle");
     let icon: HTMLElement = getElement("themeIcon");
 
-    document.documentElement.className = `theme-${theme}`;
+    shownTheme = theme;
+    showTheme(theme, isFading);
     icon.className = "icon icon-moon";
     button.setAttribute("aria-label", "Switch to dark mode");
 
     if (theme == "dark") {
         icon.className = "icon icon-sun";
         button.setAttribute("aria-label", "Switch to light mode");
+    }
+}
+
+// The theme only changes here when it was switched somewhere else; repeating it would cut this window's own fade short
+function showSavedTheme(theme: string): void {
+    if (theme != shownTheme) {
+        applyTheme(theme, false);
     }
 }
 
@@ -373,7 +401,7 @@ function toggleTheme(): void {
         next = "light";
     }
 
-    applyTheme(next);
+    applyTheme(next, true);
     panelBridge.setTheme(next);
     current.theme = next;
 }
@@ -413,6 +441,8 @@ async function start(): Promise<void> {
     if (data != null) {
         fill(data);
     }
+
+    await fillFileChanges();
 
     // Always open at the top, whatever was scrolled last time
     window.scrollTo(0, 0);

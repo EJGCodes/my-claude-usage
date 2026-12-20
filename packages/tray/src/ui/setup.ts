@@ -1,3 +1,5 @@
+import { showTheme } from "./theme.ts";
+
 // The setup page: one step at a time, with progress, Back, and Next. Settings save as they change; file changes
 // happen only when the user selects "Apply and continue"
 
@@ -24,13 +26,13 @@ type ClaudeCodeState = {
 type DesktopState = {
     isReadable: boolean;
     isInstalled: boolean;
-    configPath: string;
-    changes: string;
+    isCurrent: boolean;
 };
 
 type CliState = {
     isAvailable: boolean;
     isInstalled: boolean;
+    isCurrent: boolean;
 };
 
 type SetupState = {
@@ -166,14 +168,18 @@ async function onSignInHere(): Promise<void> {
 
 // ********** Where Claude Sees Usage **********
 
-function describeStatus(isInstalled: boolean, isReadable: boolean, unreadableText: string): string {
+function describeStatus(isInstalled: boolean, isCurrent: boolean, isReadable: boolean,
+                        unreadableText: string): string {
     let text: string = "Not set up yet.";
 
     if (!isReadable) {
         text = unreadableText;
     }
-    else if (isInstalled) {
+    else if (isInstalled && isCurrent) {
         text = "Already set up.";
+    }
+    else if (isInstalled) {
+        text = "Set up for another copy of My Claude Usage. Applying switches it to this one.";
     }
 
     return text;
@@ -186,7 +192,8 @@ function renderWhere(): void {
     let claudeCodeBox: HTMLInputElement = getElement<HTMLInputElement>("claudeCodeWanted");
     let desktopBox: HTMLInputElement = getElement<HTMLInputElement>("desktopWanted");
     let cliBox: HTMLInputElement = getElement<HTMLInputElement>("cliWanted");
-    let claudeCodeStatus: string = describeStatus(claudeCode.isInstalled, claudeCode.isReadable,
+    let isClaudeCodeCurrent: boolean = claudeCode.changes == "";
+    let claudeCodeStatus: string = describeStatus(claudeCode.isInstalled, isClaudeCodeCurrent, claudeCode.isReadable,
                                                   "Claude Code's settings.json isn't valid JSON, so it's left alone.");
 
     if (claudeCode.hasOtherStatusLine) {
@@ -204,11 +211,9 @@ function renderWhere(): void {
     desktopBox.disabled = !desktop.isReadable;
     cliBox.disabled = !cli.isAvailable;
     setText("claudeCodeStatus", claudeCodeStatus);
-    setText("claudeCodeChanges", claudeCode.changes || "No changes needed.");
-    setText("desktopStatus", describeStatus(desktop.isInstalled, desktop.isReadable,
+    setText("desktopStatus", describeStatus(desktop.isInstalled, desktop.isCurrent, desktop.isReadable,
                                             "Claude Desktop's config isn't valid JSON, so it's left alone."));
-    setText("desktopChanges", `${desktop.configPath}\n\n${desktop.changes}`);
-    setText("cliStatus", describeStatus(cli.isInstalled, cli.isAvailable,
+    setText("cliStatus", describeStatus(cli.isInstalled, cli.isCurrent, cli.isAvailable,
                                         "The claude command isn't installed, so this is skipped."));
 }
 
@@ -330,6 +335,11 @@ function showStep(next: number): void {
 
     watchLogin(step == CONNECT_STEP);
     window.scrollTo(0, 0);
+}
+
+// The new step's title takes focus, so screen readers announce it
+function moveToStep(next: number): void {
+    showStep(next);
     document.querySelector<HTMLElement>(`.setup-step[data-step="${step}"] .step-title`)?.focus();
 }
 
@@ -340,13 +350,13 @@ async function onNext(): Promise<void> {
 
     try {
         if (step == WHERE_STEP && await applyIntegrations()) {
-            showStep(step + 1);
+            moveToStep(step + 1);
         }
         else if (step == STEP_COUNT) {
             await bridge.finish();
         }
         else if (step != WHERE_STEP) {
-            showStep(step + 1);
+            moveToStep(step + 1);
         }
     }
     finally {
@@ -396,7 +406,7 @@ function attachListeners(): void {
     getElement("signInBrowser").addEventListener("click", () => onSignInBrowser());
     getElement("signInHere").addEventListener("click", () => onSignInHere());
     getElement("signInBackup").addEventListener("click", () => onSignInHere());
-    getElement("backButton").addEventListener("click", () => showStep(step - 1));
+    getElement("backButton").addEventListener("click", () => moveToStep(step - 1));
     getElement("nextButton").addEventListener("click", () => onNext());
 }
 
@@ -410,7 +420,7 @@ async function start(): Promise<void> {
 
     attachListeners();
     await refreshState();
-    document.documentElement.className = `theme-${String(settings.theme ?? "light")}`;
+    showTheme(String(settings.theme ?? "light"), false);
     getElement("trayTip").hidden = !navigator.userAgent.includes("Windows");
     showStep(1);
 }

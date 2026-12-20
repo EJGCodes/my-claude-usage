@@ -4,3 +4,6 @@ packages:
 # Electron downloads its binary in an install script
 allowBuilds:
   electron: true
+  # Both ship ready to use; their install scripts aren't needed
+  electron-winstaller: false
+  esbuild: false

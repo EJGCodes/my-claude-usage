@@ -6,6 +6,7 @@ import type { Account, LevelSlot, LimitView, Settings, UsageCore, UsageView } fr
 import { applySettingChanges } from "./app-settings.ts";
 import { chooseAutomaticLimit, getIsFable } from "./limit-choice.ts";
 import { getIsPaused } from "./notifier.ts";
+import { getNeedsSignIn } from "./sign-in-need.ts";
 import { SignInResult } from "./web-sign-in.ts";
 import type { WebSignIn } from "./web-sign-in.ts";
 
@@ -26,6 +27,8 @@ export type TrayActions = {
     onLeftClick: (bounds: Rectangle) => void;
     onOpenSettings: () => void;
     onRunSetup: () => void;
+    onOpenDownload: () => void;
+    getNewVersion: () => string | null;
 };
 
 type ToggleSpec = {
@@ -89,6 +92,11 @@ const SETTINGS_TOGGLES: ToggleSpec[] = [
         label: "Show My Claude Usage status line",
         isChecked: (settings) => settings.isStatusLineShown === true,
         getChange: (isChecked) => ({ isStatusLineShown: isChecked })
+    },
+    {
+        label: "Check for updates daily",
+        isChecked: (settings) => settings.isUpdateCheckEnabled,
+        getChange: (isChecked) => ({ isUpdateCheckEnabled: isChecked })
     }
 ];
 
@@ -248,10 +256,17 @@ export class TrayMenu {
 
     // ********** Account **********
 
-    private buildAccountItems(account: Account | null): MenuItemConstructorOptions[] {
+    // Either who's signed in or a way to sign in, never both; setup still offers claude.ai as a backup
+    private buildAccountItems(view: UsageView, settings: Settings): MenuItemConstructorOptions[] {
         let items: MenuItemConstructorOptions[] = [];
+        let account: Account | null = this.core.getAccount();
+        let isWebSignedIn: boolean = this.webSignIn.getIsSignedIn();
+        let needsSignIn: boolean = getNeedsSignIn(view, settings, isWebSignedIn);
 
-        if (account != null && account.email != null) {
+        if (needsSignIn) {
+            items.push({ label: "Sign in to claude.ai…", click: () => this.signInToWeb() });
+        }
+        else if (account != null && account.email != null) {
             let plan: string = "";
 
             if (account.plan != null) {
@@ -261,11 +276,8 @@ export class TrayMenu {
             items.push({ label: `Signed in as ${account.email}${plan}`, enabled: false });
         }
 
-        if (this.webSignIn.getIsSignedIn()) {
+        if (isWebSignedIn) {
             items.push({ label: "Sign out from My Claude Usage", click: () => this.signOutOfWeb() });
-        }
-        else {
-            items.push({ label: "Sign in to claude.ai…", click: () => this.signInToWeb() });
         }
 
         return items;
@@ -282,6 +294,21 @@ export class TrayMenu {
     private async signOutOfWeb(): Promise<void> {
         await this.webSignIn.signOut();
         this.refresh();
+    }
+
+    // ********** Updates **********
+
+    // At the top of the menu, and only when there's a newer version
+    private buildUpdateItems(): MenuItemConstructorOptions[] {
+        let items: MenuItemConstructorOptions[] = [];
+        let version: string | null = this.actions.getNewVersion();
+
+        if (version != null) {
+            items.push({ label: `Update available: ${version}`, click: () => this.actions.onOpenDownload() });
+            items.push({ type: "separator" });
+        }
+
+        return items;
     }
 
     // ********** Menu **********
@@ -313,6 +340,7 @@ export class TrayMenu {
         let view: UsageView = this.core.getView();
         let settings: Settings = this.core.getSettings();
         let template: MenuItemConstructorOptions[] = [
+            ...this.buildUpdateItems(),
             ...this.buildUsageItems(view, settings),
             { type: "separator" },
             ...this.buildToggleItems(MAIN_TOGGLES, settings),
@@ -329,7 +357,7 @@ export class TrayMenu {
                 ]
             },
             { type: "separator" },
-            ...this.buildAccountItems(this.core.getAccount()),
+            ...this.buildAccountItems(view, settings),
             { type: "separator" },
             { label: "Exit", role: "quit" }
         ];

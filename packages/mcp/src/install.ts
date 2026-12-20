@@ -3,10 +3,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { toForwardSlashes } from "@mcu/core/paths";
+import type { ScriptRuntime } from "@mcu/core/paths";
+
 // Adds the My Claude Usage MCP server to Claude Desktop's config and to Claude Code's user settings, or removes it
 
 export const SERVER_NAME = "my-claude-usage";
 
+const SERVER_SCRIPT = "mcu-mcp.js";
 const CLI_TIMEOUT = 30000;
 
 type JSONObject = Record<string, unknown>;
@@ -15,11 +19,30 @@ export type DesktopEntryStatus = {
     configPath: string;
     isReadable: boolean;
     isInstalled: boolean;
+    isCurrent: boolean;
 };
 
-// The server's own script, wherever this package is installed
-export function getServerScript(): string {
-    return path.join(import.meta.dirname, "mcu-mcp.js");
+// isCurrent is false when the entry runs a different copy of the app, such as one from before a move
+export type CliEntryStatus = {
+    isAvailable: boolean;
+    isInstalled: boolean;
+    isCurrent: boolean;
+};
+
+type ClaudeResult = {
+    code: number | null;
+    output: string;
+};
+
+// The server's script: just its name for the launcher, otherwise its path wherever this package is installed
+function getServerScript(runtime: ScriptRuntime): string {
+    let script: string = toForwardSlashes(path.join(import.meta.dirname, SERVER_SCRIPT));
+
+    if (runtime.isLauncher) {
+        script = SERVER_SCRIPT;
+    }
+
+    return script;
 }
 
 // ********** Claude Desktop **********
@@ -92,29 +115,26 @@ function getServers(config: JSONObject): JSONObject {
     return result;
 }
 
-export function getDesktopEntryStatus(): DesktopEntryStatus {
+function buildEntry(runtime: ScriptRuntime): JSONObject {
+    return { command: toForwardSlashes(runtime.path), args: [getServerScript(runtime)] };
+}
+
+export function getDesktopEntryStatus(runtime: ScriptRuntime): DesktopEntryStatus {
     let configPath: string = findDesktopConfigPath();
     let config: JSONObject | null = readConfig(configPath);
+    let servers: JSONObject = getServers(config ?? {});
 
     return {
         configPath: configPath,
         isReadable: config != null,
-        isInstalled: config != null && SERVER_NAME in getServers(config)
+        isInstalled: SERVER_NAME in servers,
+        isCurrent: JSON.stringify(servers[SERVER_NAME]) === JSON.stringify(buildEntry(runtime))
     };
 }
 
 // The entry this would add, for showing the user before anything changes
-// Forward slashes work everywhere Claude reads these paths, and need no escaping in JSON
-function toForwardSlashes(filePath: string): string {
-    return filePath.replace(/\\/g, "/");
-}
-
-function buildEntry(runtimePath: string): JSONObject {
-    return { command: toForwardSlashes(runtimePath), args: [toForwardSlashes(getServerScript())] };
-}
-
-export function describeDesktopEntry(runtimePath: string): string {
-    return `"mcpServers" gets:\n${JSON.stringify({ [SERVER_NAME]: buildEntry(runtimePath) }, null, 2)}`;
+export function describeDesktopEntry(runtime: ScriptRuntime): string {
+    return `"mcpServers" gets:\n${JSON.stringify({ [SERVER_NAME]: buildEntry(runtime) }, null, 2)}`;
 }
 
 // The first copy is the one from before My Claude Usage changed anything, so it's never replaced
@@ -129,7 +149,7 @@ function writeConfig(configPath: string, config: JSONObject): void {
 }
 
 // Every other server and setting stays as it was; a copy of the original file is kept next to it
-export function addDesktopEntry(runtimePath: string): boolean {
+export function addDesktopEntry(runtime: ScriptRuntime): boolean {
     let configPath: string = findDesktopConfigPath();
     let config: JSONObject | null = readConfig(configPath);
     let isAdded: boolean = false;
@@ -137,7 +157,7 @@ export function addDesktopEntry(runtimePath: string): boolean {
     if (config != null) {
         let servers: JSONObject = { ...getServers(config) };
 
-        servers[SERVER_NAME] = buildEntry(runtimePath);
+        servers[SERVER_NAME] = buildEntry(runtime);
         writeConfig(configPath, { ...config, mcpServers: servers });
         isAdded = true;
     }
@@ -163,13 +183,13 @@ export function removeDesktopEntry(): boolean {
 
 // ********** Claude Code CLI **********
 
-// Runs the claude command; resolves to its exit code, or null when it isn't installed or doesn't answer
-function runClaude(args: string[]): Promise<number | null> {
+// Runs the claude command; the code is null when it isn't installed or doesn't answer
+function runClaude(args: string[]): Promise<ClaudeResult> {
     return new Promise((resolve) => {
         // On Windows claude is a .cmd file, which only runs through a shell; every argument is quoted
         let command: string = ["claude", ...args.map((arg) => `"${arg.replace(/"/g, "")}"`)].join(" ");
 
-        execFile(command, { shell: true, timeout: CLI_TIMEOUT, windowsHide: true }, (error) => {
+        execFile(command, { shell: true, timeout: CLI_TIMEOUT, windowsHide: true }, (error, stdout) => {
             let code: number | null = 0;
 
             if (error != null && typeof error.code === "number") {
@@ -179,32 +199,34 @@ function runClaude(args: string[]): Promise<number | null> {
                 code = null;
             }
 
-            resolve(code);
+            resolve({ code: code, output: stdout });
         });
     });
 }
 
-// null means the claude command isn't available
-export async function getIsCliEntryInstalled(): Promise<boolean | null> {
-    let code: number | null = await runClaude(["mcp", "get", SERVER_NAME]);
-    let isInstalled: boolean | null = null;
+export async function getCliEntryStatus(runtime: ScriptRuntime): Promise<CliEntryStatus> {
+    let result: ClaudeResult = await runClaude(["mcp", "get", SERVER_NAME]);
+    let isInstalled: boolean = result.code == 0;
 
-    if (code != null) {
-        isInstalled = code == 0;
-    }
-
-    return isInstalled;
+    return {
+        isAvailable: result.code != null,
+        isInstalled: isInstalled,
+        isCurrent: isInstalled && result.output.includes(toForwardSlashes(runtime.path))
+            && result.output.includes(getServerScript(runtime))
+    };
 }
 
-export async function addCliEntry(runtimePath: string): Promise<boolean> {
+export async function addCliEntry(runtime: ScriptRuntime): Promise<boolean> {
     await runClaude(["mcp", "remove", "--scope", "user", SERVER_NAME]);
 
-    let code: number | null = await runClaude(["mcp", "add", "--scope", "user", SERVER_NAME, "--",
-                                               toForwardSlashes(runtimePath), toForwardSlashes(getServerScript())]);
+    let result: ClaudeResult = await runClaude(["mcp", "add", "--scope", "user", SERVER_NAME, "--",
+                                                toForwardSlashes(runtime.path), getServerScript(runtime)]);
 
-    return code == 0;
+    return result.code == 0;
 }
 
 export async function removeCliEntry(): Promise<boolean> {
-    return (await runClaude(["mcp", "remove", "--scope", "user", SERVER_NAME])) == 0;
+    let result: ClaudeResult = await runClaude(["mcp", "remove", "--scope", "user", SERVER_NAME]);
+
+    return result.code == 0;
 }

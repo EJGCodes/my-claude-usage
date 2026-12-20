@@ -176,6 +176,7 @@ legend.group-label {
     cursor: pointer;
 }
 
+.changes summary:focus-visible,
 .check-row input:focus-visible,
 .text-input:focus-visible,
 .select-input:focus-visible,
@@ -246,6 +247,29 @@ legend.group-label {
 
 .option .field-error {
     padding-left: 1.75rem;
+}
+
+/* What the app adds to Claude's files */
+.changes summary {
+    font-size: 0.8125rem;
+    color: var(--muted);
+    cursor: pointer;
+}
+
+.changes-text {
+    overflow-x: auto;
+
+    max-height: 14rem;
+    margin: var(--space-2) 0 0;
+    padding: var(--space-3);
+    border: 1px solid var(--border);
+
+    font-family: Consolas, "Cascadia Mono", monospace;
+    font-size: 0.75rem;
+    white-space: pre;
+
+    background: var(--hover);
+    border-radius: var(--radius-small);
 }
 
 .text-input,

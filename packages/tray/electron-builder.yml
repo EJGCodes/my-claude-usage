@@ -1,0 +1,50 @@
+# Packages the folder that scripts/build-app.mjs prepares; run it through "pnpm package"
+appId: com.myclaudeusage.app
+productName: My Claude Usage
+copyright: My Claude Usage contributors
+electronVersion: 45.6.1
+npmRebuild: false
+electronLanguages: [en-US]
+publish: null
+
+# Claude runs the hook and MCP scripts straight from the install folder, so they stay plain files
+asar: false
+
+# Everything the scripts need is bundled, so no packages go in
+files:
+    - "**/*"
+    - "!node_modules/**"
+
+directories:
+    app: build/app
+    output: build/release
+    buildResources: installer
+
+win:
+    target: nsis
+    icon: assets/icon.ico
+    executableName: My Claude Usage
+
+nsis:
+    artifactName: My-Claude-Usage-Setup-${version}.${ext}
+    include: installer/installer.nsh
+    shortcutName: My Claude Usage
+    createDesktopShortcut: false
+    # Usage history stays after uninstalling, so reinstalling picks up where it left off
+    deleteAppDataOnUninstall: false
+
+mac:
+    target:
+        - target: dmg
+          arch:
+              - arm64
+              - x64
+    icon: assets/icon-1024.png
+    category: public.app-category.developer-tools
+    identity: null
+    extendInfo:
+        # A menu bar app, with no Dock icon
+        LSUIElement: true
+
+dmg:
+    artifactName: My-Claude-Usage-${version}-${arch}.${ext}

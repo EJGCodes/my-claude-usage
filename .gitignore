@@ -1,6 +1,7 @@
 # Build output and dependencies
 node_modules/
 dist/
+build/
 *.tsbuildinfo
 
 # Planning notes, step 1 probes, and tool settings; not part of the app

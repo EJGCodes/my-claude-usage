@@ -5,6 +5,7 @@
         <meta http-equiv="Content-Security-Policy"
               content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'" />
         <title>My Claude Usage - Settings</title>
+        <script src="theme-start.js"></script>
         <link rel="stylesheet" href="base.css" />
         <link rel="stylesheet" href="settings.css" />
     </head>
@@ -239,11 +240,39 @@
                 </div>
 
                 <div class="subsection">
+                    <h3 class="subsection-title">Updates</h3>
+                    <div class="option">
+                        <label class="check-row">
+                            <input type="checkbox" data-setting="isUpdateCheckEnabled" />
+                            <span class="row-label">Check for updates daily</span>
+                        </label>
+                        <p class="row-hint">Looks at the app's releases on GitHub and adds a download link to the tray
+                            menu when there's a new version. Nothing installs on its own.</p>
+                    </div>
+                </div>
+
+                <div class="subsection">
                     <h3 class="subsection-title">Setup</h3>
                     <div class="option option-plain">
                         <button id="runSetup" class="text-button" type="button">Run setup again</button>
                         <p class="row-hint">Goes back through connecting your account, where Claude shows your usage,
                             and alerts. Your current choices are kept as the starting point.</p>
+                    </div>
+                </div>
+
+                <div class="subsection">
+                    <h3 class="subsection-title">File changes</h3>
+                    <div class="option option-plain">
+                        <p class="row-hint">What setup adds to Claude's files when those choices are on. Turning them
+                            off in setup, or uninstalling the app, takes it out again.</p>
+                        <details class="changes">
+                            <summary>Show the changes to Claude Code's settings</summary>
+                            <pre id="claudeCodeChanges" class="changes-text"></pre>
+                        </details>
+                        <details class="changes">
+                            <summary>Show the change to Claude Desktop's config</summary>
+                            <pre id="desktopChanges" class="changes-text"></pre>
+                        </details>
                     </div>
                 </div>
 
@@ -270,13 +299,15 @@
                 <div class="subsection">
                     <h3 class="subsection-title">Privacy</h3>
                     <p class="row-hint">Your usage stays on this computer. The app only contacts Anthropic's usage
-                        service and claude.ai, and sends no analytics.</p>
+                        service, claude.ai, and GitHub for the update check, and sends no analytics.</p>
                 </div>
 
                 <div class="subsection">
                     <h3 class="subsection-title">Licenses</h3>
-                    <p class="row-hint">Open source under the MIT License. Icons from Lucide (ISC License) and Font
-                        Awesome Free (CC BY 4.0).</p>
+                    <p class="row-hint">Open source under the MIT License. Icons from Font Awesome Free (CC BY 4.0),
+                        Tabler Icons (MIT License), and Lucide (ISC License).
+                        THIRD-PARTY-LICENSES.txt in the install folder lists everything
+                        included.</p>
                 </div>
             </section>
         </main>

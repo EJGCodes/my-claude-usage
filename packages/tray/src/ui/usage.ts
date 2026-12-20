@@ -1,3 +1,5 @@
+import { showTheme } from "./theme.ts";
+
 // The usage panel's page: draws each limit with a bar, and asks the app to fit the window to the content
 
 type PanelLimit = {
@@ -94,14 +96,14 @@ function renderLastCheck(data: PanelData): void {
 // ********** Theme **********
 
 // The button shows the mode it switches to
-function applyTheme(theme: string): void {
+function applyTheme(theme: string, isFading: boolean): void {
     let isDark: boolean = theme == "dark";
     let button: HTMLElement = getElement("themeToggle");
     let icon: HTMLElement = getElement("themeIcon");
     let label: string = "Switch to dark mode";
 
     currentTheme = theme;
-    document.documentElement.className = `theme-${theme}`;
+    showTheme(theme, isFading);
     icon.className = "icon icon-moon";
 
     if (isDark) {
@@ -121,7 +123,7 @@ function toggleTheme(): void {
         next = "light";
     }
 
-    applyTheme(next);
+    applyTheme(next, true);
     bridge.setTheme(next);
 }
 
@@ -132,7 +134,11 @@ function fitWindow(): void {
 }
 
 function render(data: PanelData): void {
-    applyTheme(data.theme);
+    // Repeating the theme that's already showing would cut the user's own fade short
+    if (data.theme != currentTheme) {
+        applyTheme(data.theme, false);
+    }
+
     renderLimits(data);
     renderLastCheck(data);
     requestAnimationFrame(() => fitWindow());

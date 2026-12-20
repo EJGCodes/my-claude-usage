@@ -48,11 +48,15 @@ const VIEW_VERSION = 1;
 const PATTERN_DAYS = 90;
 const TASK_ORIGIN_WINDOW = 10 * MINUTE;
 
+// Hooks give the core two seconds in all, so the lookup stops waiting before that
+const ORIGIN_TIMEOUT = 1500;
+
 // A heartbeat gap this long means the computer slept
 const WAKE_GAP = 3 * HEARTBEAT_INTERVAL;
 
 export type UsageListener = (view: UsageView) => void;
 export type AlertListener = (alert: UsageAlert) => void;
+export type OriginResolver = (originPid: number) => Promise<number[]>;
 
 export type StatusLineResult = {
     isShown: boolean | null;
@@ -792,18 +796,38 @@ export class UsageCore {
         };
     }
 
-    private lastTaskOrigin: number | null = null;
+    private originResolver: OriginResolver | null = null;
+    private taskOrigins: Map<string, number[]> = new Map();
+    private lastTaskOrigin: number[] = [];
     private lastTaskOriginAt: number = 0;
 
-    public noteTaskOrigin(originPid: number): void {
-        this.lastTaskOrigin = originPid;
+    // The tray supplies this; it needs the system's process list
+    public setOriginResolver(resolver: OriginResolver): void {
+        this.originResolver = resolver;
+    }
+
+    // Finds the Claude app or terminal above a hook while the hook still runs, since its shell is gone right after.
+    // That takes about half a second, so it happens once per session and is remembered
+    public async noteTaskOrigin(key: string, originPid: number, isNewSession: boolean): Promise<void> {
+        if (this.originResolver != null && (isNewSession || !this.taskOrigins.has(key))) {
+            let lookup: Promise<void> = this.originResolver(originPid).then((pids) => {
+                if (pids.length > 0) {
+                    this.taskOrigins.set(key, pids);
+                }
+            });
+            let limit: Promise<void> = new Promise((resolve) => setTimeout(resolve, ORIGIN_TIMEOUT));
+
+            await Promise.race([lookup, limit]);
+        }
+
+        this.lastTaskOrigin = this.taskOrigins.get(key) ?? [originPid];
         this.lastTaskOriginAt = Date.now();
     }
 
     // An alert belongs to wherever the last task ran, if that was recent enough to still be the user's window
     private emitAlert(alert: UsageAlert): void {
         if ((Date.now() - this.lastTaskOriginAt) < TASK_ORIGIN_WINDOW) {
-            alert.originPid = this.lastTaskOrigin;
+            alert.originPids = this.lastTaskOrigin;
         }
 
         for (let i = 0; i < this.alertListeners.length; i++) {
@@ -839,7 +863,7 @@ export class UsageCore {
                 kind: AlertKind.QuickNote,
                 title: "Quick Note",
                 body: formatQuickNote(subject, this.getShownLimits(), decision, pickRandomPhrasing),
-                originPid: null
+                originPids: []
             });
         }
     }

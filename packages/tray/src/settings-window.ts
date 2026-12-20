@@ -3,10 +3,15 @@ import path from "node:path";
 import { app, BrowserWindow, dialog, ipcMain } from "electron";
 import type { IpcMainInvokeEvent, MessageBoxReturnValue } from "electron";
 
+import { describeInstall, getSettingsPath } from "@mcu/claude-code/install";
 import type { LimitView, Settings, UsageCore } from "@mcu/core";
+import type { ScriptRuntime } from "@mcu/core/paths";
+import { describeDesktopEntry, findDesktopConfigPath } from "@mcu/mcp/install";
 
 import { applyTaskbarIcon, getAppIconPath } from "./app-identity.ts";
 import { applySettingChanges } from "./app-settings.ts";
+import { getScriptRuntime } from "./script-runtime.ts";
+import { getThemeBackground, loadThemedPage } from "./window-theme.ts";
 
 // The settings window: every setting with a proper control, plus About
 
@@ -19,19 +24,28 @@ export type SettingsData = {
     version: string;
 };
 
+// What the app adds to each of Claude's files
+export type FileChanges = {
+    claudeCode: string;
+    desktop: string;
+};
+
 export class SettingsWindow {
     private core: UsageCore;
+    private appDir: string;
     private window: BrowserWindow | null = null;
     private preloadPath: string;
     private pagePath: string;
 
     public constructor(core: UsageCore, appDir: string, onRunSetup: () => void) {
         this.core = core;
+        this.appDir = appDir;
         this.preloadPath = path.join(appDir, "dist", "preload.cjs");
         this.pagePath = path.join(appDir, "ui", "settings.html");
 
         ipcMain.handle("mcu:settings:get", (event) => this.getDataFor(event));
         ipcMain.handle("mcu:settings:update", (event, changes: unknown) => this.update(event, changes));
+        ipcMain.handle("mcu:settings:file-changes", (event) => this.getFileChangesFor(event));
         ipcMain.handle("mcu:history:clear", (event) => this.confirmClearHistory(event));
         ipcMain.handle("mcu:settings:run-setup", (event) => {
             if (this.getIsFromThisWindow(event)) {
@@ -64,6 +78,21 @@ export class SettingsWindow {
         }
 
         return data;
+    }
+
+    private getFileChangesFor(event: IpcMainInvokeEvent): FileChanges | null {
+        let changes: FileChanges | null = null;
+
+        if (this.getIsFromThisWindow(event)) {
+            let runtime: ScriptRuntime = getScriptRuntime(this.appDir);
+
+            changes = {
+                claudeCode: `${getSettingsPath()}\n\n${describeInstall(runtime)}`,
+                desktop: `${findDesktopConfigPath()}\n\n${describeDesktopEntry(runtime)}`
+            };
+        }
+
+        return changes;
     }
 
     // Only plain objects reach the core, which ignores unknown keys and values of the wrong type
@@ -107,6 +136,7 @@ export class SettingsWindow {
     // Keeps the window in step with changes made from the tray menu or elsewhere
     public sendData(): void {
         if (this.window != null && !this.window.isDestroyed()) {
+            this.window.setBackgroundColor(getThemeBackground(this.core.getSettings().theme));
             this.window.webContents.send("mcu:settings:changed", this.buildData());
         }
     }
@@ -124,7 +154,7 @@ export class SettingsWindow {
                 title: "My Claude Usage - Settings",
                 icon: getAppIconPath(),
                 autoHideMenuBar: true,
-                backgroundColor: "#ffffff",
+                backgroundColor: getThemeBackground(this.core.getSettings().theme),
                 webPreferences: {
                     preload: this.preloadPath,
                     contextIsolation: true,
@@ -137,7 +167,7 @@ export class SettingsWindow {
             this.window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
             this.window.webContents.on("will-navigate", (event) => event.preventDefault());
             this.window.once("ready-to-show", () => this.window?.show());
-            this.window.loadFile(this.pagePath);
+            loadThemedPage(this.window, this.pagePath, this.core.getSettings().theme);
         }
         else {
             this.window.show();

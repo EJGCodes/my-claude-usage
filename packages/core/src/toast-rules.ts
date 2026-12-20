@@ -16,12 +16,13 @@ export type ToastCheck = {
     state: ToastLevelState;
 };
 
-// originPid is the Claude process the last task ran under, when known; the tray skips the toast while it's in front
+// originPids are the process the last task ran under and everything above it, up to the Claude app or terminal; the
+// tray skips the toast while one of them is in front. Empty when unknown
 export type UsageAlert = {
     kind: string;
     title: string;
     body: string;
-    originPid: number | null;
+    originPids: number[];
 };
 
 export const AlertKind = {
@@ -83,5 +84,5 @@ export function buildLevelAlert(limit: LimitReading, level: number, now: number)
         body = `${body} It resets ${formatResetPhrase(limit.resetsAt, now)}.`;
     }
 
-    return { kind: AlertKind.Level, title: title, body: body, originPid: null };
+    return { kind: AlertKind.Level, title: title, body: body, originPids: [] };
 }

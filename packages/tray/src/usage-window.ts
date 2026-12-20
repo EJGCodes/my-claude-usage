@@ -6,6 +6,8 @@ import type { Rectangle } from "electron";
 import { formatResetPhrase } from "@mcu/core";
 import type { ChatUsage, LimitUsage, LimitView, Settings, UsageCore, UsageView } from "@mcu/core";
 
+import { getThemeBackground, loadThemedPage } from "./window-theme.ts";
+
 // The usage panel that opens above the tray icon on a left click
 
 const WIDTH = 340;
@@ -108,6 +110,7 @@ export class UsageWindow {
 
     public sendData(): void {
         if (this.window != null && !this.window.isDestroyed()) {
+            this.window.setBackgroundColor(getThemeBackground(this.core.getSettings().theme));
             this.window.webContents.send("mcu:panel", this.buildData());
         }
     }
@@ -134,7 +137,7 @@ export class UsageWindow {
             fullscreenable: false,
             skipTaskbar: true,
             alwaysOnTop: true,
-            backgroundColor: "#ffffff",
+            backgroundColor: getThemeBackground(this.core.getSettings().theme),
             title: "My Claude Usage",
             webPreferences: {
                 preload: this.preloadPath,
@@ -159,7 +162,7 @@ export class UsageWindow {
         });
         window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
         window.webContents.on("will-navigate", (event) => event.preventDefault());
-        window.loadFile(this.pagePath);
+        loadThemedPage(window, this.pagePath, this.core.getSettings().theme);
         return window;
     }
 

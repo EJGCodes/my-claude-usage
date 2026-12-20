@@ -1,3 +1,8 @@
+import os from "node:os";
+
+import { toForwardSlashes } from "@mcu/core/paths";
+import type { ScriptRuntime } from "@mcu/core/paths";
+
 // Adds and removes My Claude Usage entries in Claude Code's settings.json, leaving everything else as it was
 
 export const STATUS_LINE_SCRIPT = "mcu-statusline.js";
@@ -27,17 +32,55 @@ export type MergeResult = {
     originalStatusLine: JSONObject | null;
 };
 
-// A path with spaces needs quotes; forward slashes work in every shell Claude Code uses on Windows
-export function buildCommands(runtimePath: string, scriptDir: string): Commands {
-    let runtime: string = `"${runtimePath.replace(/\\/g, "/")}"`;
-    let dir: string = scriptDir.replace(/\\/g, "/");
+// Claude Code on Windows runs these in Git Bash, or in PowerShell without it. PowerShell can't start a quoted path,
+// so quotes are the last choice: a plain path first, then one from ~ when only the user's name has a space
+export function formatProgram(programPath: string, homeDir: string): string {
+    let program: string = toForwardSlashes(programPath);
+    let home: string = `${toForwardSlashes(homeDir)}/`;
+    let isPlain: RegExp = /^[\w:/.~-]+$/;
+    let fromHome: string = "";
+    let formatted: string = `"${program}"`;
+
+    if (program.startsWith(home)) {
+        fromHome = `~/${program.slice(home.length)}`;
+    }
+
+    if (isPlain.test(program)) {
+        formatted = program;
+    }
+    else if (isPlain.test(fromHome)) {
+        formatted = fromHome;
+    }
+
+    return formatted;
+}
+
+function formatScript(runtime: ScriptRuntime, scriptDir: string, script: string): string {
+    let formatted: string = `"${toForwardSlashes(scriptDir)}/${script}"`;
+
+    if (runtime.isLauncher) {
+        formatted = script;
+    }
+
+    return formatted;
+}
+
+export function buildCommands(runtime: ScriptRuntime, scriptDir: string): Commands {
+    let program: string = formatProgram(runtime.path, os.homedir());
+    let statusLine: string = formatScript(runtime, scriptDir, STATUS_LINE_SCRIPT);
+    let hook: string = formatScript(runtime, scriptDir, HOOK_SCRIPT);
 
     return {
-        statusLine: `${runtime} "${dir}/${STATUS_LINE_SCRIPT}"`,
-        sessionStart: `${runtime} "${dir}/${HOOK_SCRIPT}" session-start`,
-        stop: `${runtime} "${dir}/${HOOK_SCRIPT}" stop`,
-        preToolUse: `${runtime} "${dir}/${HOOK_SCRIPT}" pre-tool-use`
+        statusLine: `${program} ${statusLine}`,
+        sessionStart: `${program} ${hook} session-start`,
+        stop: `${program} ${hook} stop`,
+        preToolUse: `${program} ${hook} pre-tool-use`
     };
+}
+
+// A usage tracker never holds Claude up, so a hook that fails lets Claude carry on
+function buildHook(command: string): JSONObject {
+    return { type: "command", command: command, timeout: HOOK_TIMEOUT, onFailure: "continue" };
 }
 
 function getIsOurCommand(value: unknown, script: string): boolean {
@@ -142,14 +185,9 @@ export function addOurEntries(current: JSONObject, commands: Commands,
 
     removeOurHooks(settings);
     settings.statusLine = { type: "command", command: commands.statusLine };
-    addHookGroup(settings, "SessionStart", {
-        hooks: [{ type: "command", command: commands.sessionStart, timeout: HOOK_TIMEOUT }]
-    });
-    addHookGroup(settings, "Stop", { hooks: [{ type: "command", command: commands.stop, timeout: HOOK_TIMEOUT }] });
-    addHookGroup(settings, "PreToolUse", {
-        matcher: SUBAGENT_MATCHER,
-        hooks: [{ type: "command", command: commands.preToolUse, timeout: HOOK_TIMEOUT }]
-    });
+    addHookGroup(settings, "SessionStart", { hooks: [buildHook(commands.sessionStart)] });
+    addHookGroup(settings, "Stop", { hooks: [buildHook(commands.stop)] });
+    addHookGroup(settings, "PreToolUse", { matcher: SUBAGENT_MATCHER, hooks: [buildHook(commands.preToolUse)] });
 
     return { settings: settings, originalStatusLine: originalStatusLine };
 }

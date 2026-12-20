@@ -1,15 +1,18 @@
 import path from "node:path";
 
-import { app, powerMonitor } from "electron";
+import { app, powerMonitor, shell } from "electron";
 
 import { getDefaultDataDir, LocalAPI, readClaudeCodeLogin, UsageCore } from "@mcu/core";
 import type { ClaudeCodeLogin, Settings } from "@mcu/core";
 
 import { APP_ID } from "./app-identity.ts";
+import { findAncestors } from "./focus-check.ts";
+import { removeIntegrations } from "./remove-integrations.ts";
 import { Notifier } from "./notifier.ts";
 import { TrayMenu } from "./tray-menu.ts";
 import { SettingsWindow } from "./settings-window.ts";
 import { SetupWindow } from "./setup-window.ts";
+import { DOWNLOAD_URL, UpdateCheck } from "./update-check.ts";
 import { UsageWindow } from "./usage-window.ts";
 import { SignInResult, WebSignIn } from "./web-sign-in.ts";
 
@@ -38,7 +41,7 @@ function getTrayIconPath(): string {
 
 // Development aid: a sample notification, to check that Windows delivers them
 function showTestToast(notifier: Notifier, core: UsageCore): void {
-    notifier.tryShow({ kind: "test", title: "My Claude Usage", body: "This is a test notification.", originPid: null },
+    notifier.tryShow({ kind: "test", title: "My Claude Usage", body: "This is a test notification.", originPids: [] },
                      core.getSettings());
 }
 
@@ -53,15 +56,19 @@ async function startApp(): Promise<void> {
 
     await webSignIn.tryRefreshSignIn();
     core.setWebSource(webSignIn);
+    core.setOriginResolver((originPid) => findAncestors(originPid));
 
     if (await api.start()) {
-        let setupWindow: SetupWindow = new SetupWindow(core, webSignIn, APP_DIR, dataDir);
+        let setupWindow: SetupWindow = new SetupWindow(core, webSignIn, APP_DIR);
         let settingsWindow: SettingsWindow = new SettingsWindow(core, APP_DIR, () => setupWindow.show());
         let usageWindow: UsageWindow = new UsageWindow(core, APP_DIR, () => settingsWindow.show());
+        let updateCheck: UpdateCheck = new UpdateCheck(core, () => menu.refresh());
         let menu: TrayMenu = new TrayMenu(core, webSignIn, getTrayIconPath(), {
             onLeftClick: (bounds) => usageWindow.toggle(bounds),
             onOpenSettings: () => settingsWindow.show(),
-            onRunSetup: () => setupWindow.show()
+            onRunSetup: () => setupWindow.show(),
+            onOpenDownload: () => shell.openExternal(DOWNLOAD_URL),
+            getNewVersion: () => updateCheck.getNewVersion()
         });
 
         core.subscribe(() => {
@@ -75,6 +82,7 @@ async function startApp(): Promise<void> {
 
         await core.start();
         menu.refresh();
+        updateCheck.start();
 
         // Development aids: open the usage panel, settings, or setup right away
         if (process.argv.includes("--show-usage")) {
@@ -116,6 +124,7 @@ async function startApp(): Promise<void> {
         }
 
         app.on("before-quit", () => {
+            updateCheck.stop();
             api.stop();
             core.stop();
         });
@@ -126,8 +135,12 @@ async function startApp(): Promise<void> {
     }
 }
 
-// One copy at a time, so two cores never poll with the same login
-if (app.requestSingleInstanceLock()) {
+// The uninstaller runs the app this way, with no window or tray icon; otherwise it's one copy at a time, so two
+// cores never poll with the same login
+if (process.argv.includes("--remove-integrations")) {
+    app.whenReady().then(() => removeIntegrations()).finally(() => app.exit());
+}
+else if (app.requestSingleInstanceLock()) {
     // The installed app needs its ID for notifications. A development run leaves it out: Windows would match the ID
     // to Electron's own program and show Electron's icon on the taskbar instead of the app's
     if (app.isPackaged) {

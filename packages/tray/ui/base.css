@@ -71,6 +71,11 @@ html {
     font-size: 100%;
 }
 
+.is-instant,
+.is-instant * {
+    transition: none !important;
+}
+
 body {
     margin: 0;
 
@@ -165,7 +170,6 @@ ul {
     mask-image: url("icons/xmark.svg");
 }
 
-/* The close button stays quiet until it's pointed at or focused */
 /* Secondary icon buttons, such as close and settings, stay muted until pointed at */
 .quiet-button {
     color: var(--muted);

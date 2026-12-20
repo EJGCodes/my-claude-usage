@@ -1,29 +1,30 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
 
-import { BrowserWindow, ipcMain, shell } from "electron";
+import { app, BrowserWindow, ipcMain, shell } from "electron";
 import type { IpcMainInvokeEvent } from "electron";
 
 import { readClaudeCodeAccount, readClaudeCodeLogin } from "@mcu/core";
 import type { Account, ClaudeCodeLogin, Settings, UsageCore } from "@mcu/core";
+import type { ScriptRuntime } from "@mcu/core/paths";
 import { applyInstall, previewInstall, uninstall } from "@mcu/claude-code/install";
 import type { InstallPreview } from "@mcu/claude-code/install";
 import {
     addCliEntry,
     addDesktopEntry,
-    describeDesktopEntry,
     getDesktopEntryStatus,
-    getIsCliEntryInstalled,
+    getCliEntryStatus,
     removeCliEntry,
     removeDesktopEntry
 } from "@mcu/mcp/install";
-import type { DesktopEntryStatus } from "@mcu/mcp/install";
+import type { CliEntryStatus, DesktopEntryStatus } from "@mcu/mcp/install";
 
 import { applyTaskbarIcon, getAppIconPath } from "./app-identity.ts";
 import { applySettingChanges } from "./app-settings.ts";
 import { getScriptRuntime } from "./script-runtime.ts";
 import { SignInResult } from "./web-sign-in.ts";
 import type { SignInResultValue, WebSignIn } from "./web-sign-in.ts";
+import { getThemeBackground, loadThemedPage } from "./window-theme.ts";
 
 // First-run setup: one screen per step. It shows every file change before making it, and can be run again later
 
@@ -48,13 +49,9 @@ export type SetupState = {
     desktop: {
         isReadable: boolean;
         isInstalled: boolean;
-        configPath: string;
-        changes: string;
+        isCurrent: boolean;
     };
-    cli: {
-        isAvailable: boolean;
-        isInstalled: boolean;
-    };
+    cli: CliEntryStatus;
     settings: Settings;
 };
 
@@ -67,15 +64,15 @@ export type SetupChoices = {
 export class SetupWindow {
     private core: UsageCore;
     private webSignIn: WebSignIn;
-    private dataDir: string;
+    private appDir: string;
     private window: BrowserWindow | null = null;
     private preloadPath: string;
     private pagePath: string;
 
-    public constructor(core: UsageCore, webSignIn: WebSignIn, appDir: string, dataDir: string) {
+    public constructor(core: UsageCore, webSignIn: WebSignIn, appDir: string) {
         this.core = core;
         this.webSignIn = webSignIn;
-        this.dataDir = dataDir;
+        this.appDir = appDir;
         this.preloadPath = path.join(appDir, "dist", "preload.cjs");
         this.pagePath = path.join(appDir, "ui", "setup.html");
 
@@ -111,10 +108,10 @@ export class SetupWindow {
     private async getState(): Promise<SetupState> {
         let login: ClaudeCodeLogin | null = await readClaudeCodeLogin();
         let account: Account | null = await readClaudeCodeAccount(login);
-        let runtime: string = getScriptRuntime(this.dataDir);
+        let runtime: ScriptRuntime = getScriptRuntime(this.appDir);
         let preview: InstallPreview = previewInstall(runtime);
-        let desktop: DesktopEntryStatus = getDesktopEntryStatus();
-        let isCliInstalled: boolean | null = await getIsCliEntryInstalled();
+        let desktop: DesktopEntryStatus = getDesktopEntryStatus(runtime);
+        let cli: CliEntryStatus = await getCliEntryStatus(runtime);
 
         return {
             login: { isFound: login != null, email: account?.email ?? null, plan: login?.subscriptionType ?? null },
@@ -129,10 +126,9 @@ export class SetupWindow {
             desktop: {
                 isReadable: desktop.isReadable,
                 isInstalled: desktop.isInstalled,
-                configPath: desktop.configPath,
-                changes: describeDesktopEntry(runtime)
+                isCurrent: desktop.isCurrent
             },
-            cli: { isAvailable: isCliInstalled != null, isInstalled: isCliInstalled === true },
+            cli: cli,
             settings: this.core.getSettings()
         };
     }
@@ -175,7 +171,7 @@ export class SetupWindow {
 
     private async applyChoices(rawChoices: unknown): Promise<SetupState> {
         let choices: SetupChoices = rawChoices as SetupChoices;
-        let runtime: string = getScriptRuntime(this.dataDir);
+        let runtime: ScriptRuntime = getScriptRuntime(this.appDir);
         let state: SetupState = await this.getState();
 
         // Anything already set up exactly as it would be is left alone, so files aren't rewritten for nothing
@@ -186,14 +182,14 @@ export class SetupWindow {
             uninstall();
         }
 
-        if (choices.isDesktopWanted === true && !state.desktop.isInstalled) {
+        if (choices.isDesktopWanted === true && state.desktop.isReadable && !state.desktop.isCurrent) {
             addDesktopEntry(runtime);
         }
         else if (choices.isDesktopWanted === false && state.desktop.isInstalled) {
             removeDesktopEntry();
         }
 
-        if (choices.isCliWanted === true && state.cli.isAvailable && !state.cli.isInstalled) {
+        if (choices.isCliWanted === true && state.cli.isAvailable && !state.cli.isCurrent) {
             await addCliEntry(runtime);
         }
         else if (choices.isCliWanted === false && state.cli.isInstalled) {
@@ -214,15 +210,20 @@ export class SetupWindow {
     }
 
     private finish(): boolean {
-        applySettingChanges(this.core, { setupCompletedAt: Date.now() });
+        applySettingChanges(this.core, { setupCompletedAt: Date.now(), setupAppPath: this.appDir });
         this.window?.close();
         return true;
     }
 
     // ********** Window **********
 
+    // Setup connects Claude to one copy of the app, so an installed app whose data came from another copy, or that
+    // has moved, needs it again
     public getIsDone(): boolean {
-        return this.core.getSettings().setupCompletedAt != null;
+        let settings: Settings = this.core.getSettings();
+        let isThisCopy: boolean = !app.isPackaged || settings.setupAppPath == this.appDir;
+
+        return settings.setupCompletedAt != null && isThisCopy;
     }
 
     public show(): void {
@@ -236,7 +237,7 @@ export class SetupWindow {
                 title: "My Claude Usage - Setup",
                 icon: getAppIconPath(),
                 autoHideMenuBar: true,
-                backgroundColor: "#ffffff",
+                backgroundColor: getThemeBackground(this.core.getSettings().theme),
                 webPreferences: {
                     preload: this.preloadPath,
                     contextIsolation: true,
@@ -249,7 +250,7 @@ export class SetupWindow {
             this.window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
             this.window.webContents.on("will-navigate", (event) => event.preventDefault());
             this.window.once("ready-to-show", () => this.window?.show());
-            this.window.loadFile(this.pagePath);
+            loadThemedPage(this.window, this.pagePath, this.core.getSettings().theme);
         }
         else {
             this.window.show();

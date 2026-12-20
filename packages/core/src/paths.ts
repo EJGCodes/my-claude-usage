@@ -3,6 +3,18 @@ import path from "node:path";
 
 const APP_FOLDER_NAME = "My Claude Usage";
 
+// What runs the hook, status line, & MCP scripts: Node, which needs each script's full path, or the installed app's
+// launcher, which finds them by name
+export type ScriptRuntime = {
+    path: string;
+    isLauncher: boolean;
+};
+
+// Forward slashes work in every shell and app that reads these paths, and need no escaping in JSON
+export function toForwardSlashes(filePath: string): string {
+    return filePath.replace(/\\/g, "/");
+}
+
 // Where the core keeps its database, cache file, & API details; MCU_DATA_DIR overrides it for tests
 export function getDefaultDataDir(): string {
     let overrideDir: string | undefined = process.env.MCU_DATA_DIR;

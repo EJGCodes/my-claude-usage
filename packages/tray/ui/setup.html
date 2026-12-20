@@ -5,6 +5,7 @@
         <meta http-equiv="Content-Security-Policy"
               content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'" />
         <title>My Claude Usage - Setup</title>
+        <script src="theme-start.js"></script>
         <link rel="stylesheet" href="base.css" />
         <link rel="stylesheet" href="setup.css" />
     </head>
@@ -19,13 +20,13 @@
 
         <main class="setup-main">
             <section class="setup-step" data-step="1" aria-labelledby="welcomeHeading">
-                <h1 id="welcomeHeading" class="step-title">Welcome to My Claude Usage</h1>
+                <h1 id="welcomeHeading" class="step-title">Welcome to My Claude Usage!</h1>
                 <p class="step-text">It keeps track of your Claude plan limits (the 5-hour limit, the weekly limit,
                     and Fable where your plan has it) and shows them where you work: under Claude's replies, in the
                     tray, and in notifications.</p>
-                <p class="step-text">Unofficial and not affiliated with Anthropic.</p>
-                <p class="step-text">Your usage stays on this computer. The app only talks to Anthropic's usage
-                    service and, if you sign in, claude.ai.</p>
+                <p class="step-text">Your usage stays on this computer. The app only talks to Anthropic's
+                    usage service, GitHub for the update check, and claude.ai if you sign in.</p>
+                <p class="row-hint step-note">Unofficial and not affiliated with Anthropic.</p>
             </section>
 
             <section class="setup-step" data-step="2" aria-labelledby="connectHeading" hidden="hidden">
@@ -59,7 +60,7 @@
             <section class="setup-step" data-step="3" aria-labelledby="whereHeading" hidden="hidden">
                 <h1 id="whereHeading" class="step-title">Where Claude sees your usage</h1>
                 <p class="step-text">Choose where your usage appears. Nothing changes until you select “Apply and
-                    continue”, and each file gets a backup copy first.</p>
+                    continue”, and each file gets a backup copy first. Settings shows exactly what's added.</p>
 
                 <div class="option">
                     <label class="check-row">
@@ -69,10 +70,6 @@
                     <p class="row-hint">Adds a status line and three hooks to Claude Code's settings, so a line can
                         appear under Claude's replies in the terminal and the Desktop app's Code tab.</p>
                     <p id="claudeCodeStatus" class="row-hint status-hint"></p>
-                    <details class="changes">
-                        <summary>Show the changes to settings.json</summary>
-                        <pre id="claudeCodeChanges" class="changes-text"></pre>
-                    </details>
                 </div>
 
                 <div class="option">
@@ -83,10 +80,6 @@
                     <p class="row-hint">Adds My Claude Usage to Claude Desktop's tools, so Claude can show your usage
                         in chat. Restart Claude Desktop afterwards.</p>
                     <p id="desktopStatus" class="row-hint status-hint"></p>
-                    <details class="changes">
-                        <summary>Show the change to Claude Desktop's config</summary>
-                        <pre id="desktopChanges" class="changes-text"></pre>
-                    </details>
                 </div>
 
                 <div class="option">
@@ -162,7 +155,7 @@
             </section>
 
             <section class="setup-step" data-step="5" aria-labelledby="startupHeading" hidden="hidden">
-                <h1 id="startupHeading" class="step-title">Startup</h1>
+                <h1 id="startupHeading" class="step-title">Startup and updates</h1>
                 <div class="option">
                     <label class="check-row">
                         <input type="checkbox" data-setting="isStartAtLoginEnabled" />
@@ -171,10 +164,18 @@
                     <p class="row-hint">Opens in the tray when you sign in to your computer, so your usage keeps
                         being tracked and forecasts have history to work from.</p>
                 </div>
+                <div class="option">
+                    <label class="check-row">
+                        <input type="checkbox" data-setting="isUpdateCheckEnabled" />
+                        <span class="row-label">Check for updates daily</span>
+                    </label>
+                    <p class="row-hint">Looks at the app's releases on GitHub and adds a download link to the tray menu
+                        when there's a new version. Nothing installs on its own.</p>
+                </div>
             </section>
 
             <section class="setup-step" data-step="6" aria-labelledby="doneHeading" hidden="hidden">
-                <h1 id="doneHeading" class="step-title">You're all set</h1>
+                <h1 id="doneHeading" class="step-title">You're all set!</h1>
                 <p class="step-text">My Claude Usage is running in the tray. Left-click its icon for your usage, or
                     right-click it for the menu.</p>
                 <p id="trayTip" class="step-text">Windows may hide new tray icons under the arrow next to the clock.

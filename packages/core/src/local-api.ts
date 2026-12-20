@@ -98,20 +98,6 @@ export class LocalAPI {
         });
     }
 
-    // Hooks and the MCP server send the ID of the Claude process they run under, so toasts can stay quiet while
-    // that window is in front
-    private noteTaskOrigin(body: unknown): void {
-        let originPid: unknown = null;
-
-        if (body != null && typeof body === "object") {
-            originPid = (body as Record<string, unknown>).originPid;
-        }
-
-        if (typeof originPid === "number" && Number.isInteger(originPid) && originPid > 0) {
-            this.core.noteTaskOrigin(originPid);
-        }
-    }
-
     private getSessionID(body: unknown): string | null {
         let sessionID: string | null = null;
 
@@ -124,6 +110,22 @@ export class LocalAPI {
         }
 
         return sessionID;
+    }
+
+    // Hooks and the MCP server send the ID of the Claude process they run under, so toasts can stay quiet while
+    // that window is in front
+    private async noteTaskOrigin(body: unknown, isNewSession: boolean): Promise<void> {
+        let originPid: unknown = null;
+
+        if (body != null && typeof body === "object") {
+            originPid = (body as Record<string, unknown>).originPid;
+        }
+
+        if (typeof originPid === "number" && Number.isInteger(originPid) && originPid > 0) {
+            let key: string = this.getSessionID(body) ?? `process ${originPid}`;
+
+            await this.core.noteTaskOrigin(key, originPid, isNewSession);
+        }
     }
 
     private sendJSON(response: http.ServerResponse, status: number, body: unknown): void {
@@ -175,7 +177,7 @@ export class LocalAPI {
             case "POST /v1/claude-code/session-start":
                 body = await this.readBody(request);
                 sessionID = this.getSessionID(body);
-                this.noteTaskOrigin(body);
+                await this.noteTaskOrigin(body, true);
 
                 if (sessionID != null) {
                     hasOtherStatusLine = (body as Record<string, unknown>).hasOtherStatusLine === true;
@@ -190,7 +192,7 @@ export class LocalAPI {
             case "POST /v1/claude-code/stop":
                 body = await this.readBody(request);
                 sessionID = this.getSessionID(body);
-                this.noteTaskOrigin(body);
+                await this.noteTaskOrigin(body, false);
 
                 if (sessionID != null) {
                     return { status: 200, body: { message: this.core.finishClaudeCodeTurn(sessionID) } };
@@ -201,7 +203,7 @@ export class LocalAPI {
             case "POST /v1/claude-code/pre-tool-use":
                 body = await this.readBody(request);
                 sessionID = this.getSessionID(body);
-                this.noteTaskOrigin(body);
+                await this.noteTaskOrigin(body, false);
 
                 if (sessionID != null) {
                     return { status: 200, body: { context: this.core.warnBeforeSubagents(sessionID) } };
@@ -215,7 +217,7 @@ export class LocalAPI {
 
             case "POST /v1/chat/usage":
                 body = await this.readBody(request);
-                this.noteTaskOrigin(body);
+                await this.noteTaskOrigin(body, false);
                 isTakingLine = body != null && typeof body === "object"
                     && (body as Record<string, unknown>).isTakingLine === true;
                 isRoutine = body != null && typeof body === "object"

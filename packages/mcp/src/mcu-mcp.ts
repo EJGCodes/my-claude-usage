@@ -16,6 +16,9 @@ const SERVER_VERSION = "0.1.0";
 const NOT_RUNNING = "My Claude Usage isn't running on this computer, so usage numbers aren't available. Don't "
     + "guess them; tell the user to open My Claude Usage.";
 
+const NO_USAGE_YET = "My Claude Usage is running but has no usage numbers yet. Don't guess them; tell the user to "
+    + "check that they're signed in, through Claude Code or the My Claude Usage tray menu.";
+
 const ROUTINE_OFF_REPLY = {
     shouldShowLine: false,
     note: "The user turned off automatic usage checks; call this only when they ask about usage."
@@ -111,6 +114,9 @@ async function getUsage(account: string | undefined, isUserAsking: boolean): Pro
         }
 
         return textResult(reply);
+    }
+    else if (response != null) {
+        return errorResult(NO_USAGE_YET);
     }
 
     return errorResult(NOT_RUNNING);
