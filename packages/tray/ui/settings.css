@@ -250,6 +250,15 @@ legend.group-label {
 }
 
 /* What the app adds to Claude's files */
+/* A little space between the two, and as much above them as the layout leaves below */
+.changes {
+    margin-top: var(--space-1);
+}
+
+.row-hint + .changes {
+    margin-top: var(--space-4);
+}
+
 .changes summary {
     font-size: 0.8125rem;
     color: var(--muted);
@@ -300,7 +309,7 @@ legend.group-label {
 
 .select-input {
     max-width: 20rem;
-    margin: var(--space-2) 0;
+    margin: var(--space-1) 0 var(--space-3);
 }
 
 .text-input:hover,
@@ -331,7 +340,8 @@ legend.group-label {
 .text-button {
     align-self: flex-start;
 
-    margin: var(--space-2) 0;
+    /* Evens out with the larger gap the layout already leaves above */
+    margin: var(--space-1) 0 var(--space-3);
 
     height: 2.25rem;
     padding: 0 var(--space-4);

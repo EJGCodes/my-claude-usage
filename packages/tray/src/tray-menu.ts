@@ -7,6 +7,7 @@ import { applySettingChanges } from "./app-settings.ts";
 import { chooseAutomaticLimit, getIsFable } from "./limit-choice.ts";
 import { getIsPaused } from "./notifier.ts";
 import { getNeedsSignIn } from "./sign-in-need.ts";
+import type { UpdateCheck } from "./update-check.ts";
 import { SignInResult } from "./web-sign-in.ts";
 import type { WebSignIn } from "./web-sign-in.ts";
 
@@ -27,8 +28,7 @@ export type TrayActions = {
     onLeftClick: (bounds: Rectangle) => void;
     onOpenSettings: () => void;
     onRunSetup: () => void;
-    onOpenDownload: () => void;
-    getNewVersion: () => string | null;
+    updateCheck: UpdateCheck;
 };
 
 type ToggleSpec = {
@@ -82,6 +82,11 @@ const SETTINGS_TOGGLES: ToggleSpec[] = [
         label: "Quick Note for big tasks",
         isChecked: (settings) => settings.isQuickNoteEnabled,
         getChange: (isChecked) => ({ isQuickNoteEnabled: isChecked })
+    },
+    {
+        label: "Pace alerts",
+        isChecked: (settings) => settings.isPaceAlertEnabled,
+        getChange: (isChecked) => ({ isPaceAlertEnabled: isChecked })
     },
     {
         label: "Warn Claude before subagents",
@@ -301,14 +306,30 @@ export class TrayMenu {
     // At the top of the menu, and only when there's a newer version
     private buildUpdateItems(): MenuItemConstructorOptions[] {
         let items: MenuItemConstructorOptions[] = [];
-        let version: string | null = this.actions.getNewVersion();
+        let version: string | null = this.actions.updateCheck.getNewVersion();
 
         if (version != null) {
-            items.push({ label: `Update available: ${version}`, click: () => this.actions.onOpenDownload() });
+            items.push({
+                label: `Update available: ${version}`,
+                click: () => this.actions.updateCheck.openDownload()
+            });
             items.push({ type: "separator" });
         }
 
         return items;
+    }
+
+    private buildCheckItem(): MenuItemConstructorOptions {
+        let item: MenuItemConstructorOptions = {
+            label: "Check for updates…",
+            click: () => this.actions.updateCheck.checkNow()
+        };
+
+        if (this.actions.updateCheck.getIsAsking()) {
+            item = { label: "Checking for updates…", enabled: false };
+        }
+
+        return item;
     }
 
     // ********** Menu **********
@@ -356,6 +377,7 @@ export class TrayMenu {
                     ...this.buildToggleItems(SETTINGS_TOGGLES, settings)
                 ]
             },
+            this.buildCheckItem(),
             { type: "separator" },
             ...this.buildAccountItems(view, settings),
             { type: "separator" },

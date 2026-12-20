@@ -28,9 +28,11 @@ export type Settings = {
     menuWeeklySwitchLevel: number;
     pausedUntil: number | null;
     menuLimitKey: string | null;
+    isAppSplitShown: boolean;
     theme: string;
     setupCompletedAt: number | null;
     setupAppPath: string | null;
+    historyRepairedAt: number | null;
     quietHoursStart: string | null;
     quietHoursEnd: string | null;
     isPaceAlertEnabled: boolean;
@@ -47,6 +49,9 @@ export type Settings = {
     isUpdateCheckEnabled: boolean;
     dataSource: string;
 };
+
+const MIN_LEAD = 60 * 1000;
+const MAX_LEAD = 7 * 24 * 60 * 60 * 1000;
 
 export const DataSource = {
     ClaudeCodeFirst: "claudeCodeFirst",
@@ -75,9 +80,11 @@ export const DEFAULT_SETTINGS: Settings = {
     menuWeeklySwitchLevel: 90,
     pausedUntil: null,
     menuLimitKey: null,
+    isAppSplitShown: true,
     theme: "light",
     setupCompletedAt: null,
     setupAppPath: null,
+    historyRepairedAt: null,
     quietHoursStart: "23:00",
     quietHoursEnd: "08:00",
     isPaceAlertEnabled: true,
@@ -135,6 +142,11 @@ function getIsValidPercent(key: string, value: number): boolean {
     return Number.isFinite(value) && value >= minimum && value <= 100;
 }
 
+// How early pace alerts warn, in milliseconds: from a minute to a week
+function getIsValidLead(value: number): boolean {
+    return Number.isFinite(value) && value >= MIN_LEAD && value <= MAX_LEAD;
+}
+
 // A slot list must keep the default's length, with a valid level and switch in every slot
 function getIsValidSlots(value: unknown, defaultSlots: LevelSlot[]): boolean {
     let isValid: boolean = Array.isArray(value) && value.length == defaultSlots.length;
@@ -165,6 +177,9 @@ function getIsValidValue(key: string, value: unknown, defaultValue: unknown): bo
     }
     else if (isSameType && isPercentSetting && typeof value === "number") {
         isValid = getIsValidPercent(key, value);
+    }
+    else if (isSameType && key.startsWith("paceLead")) {
+        isValid = getIsValidLead(value as number);
     }
 
     return isValid;

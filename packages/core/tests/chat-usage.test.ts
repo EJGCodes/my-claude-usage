@@ -53,6 +53,7 @@ describe("chat usage", () => {
         let usage: ChatUsage = buildChatUsage({
             picker: () => 0,
             forecasts: new Map(),
+            splits: new Map(),
             limits: LIMITS,
             decision: makeDecision(18),
             isLineEnabled: true,
@@ -72,6 +73,7 @@ describe("chat usage", () => {
         let usage: ChatUsage = buildChatUsage({
             picker: () => 0,
             forecasts: new Map(),
+            splits: new Map(),
             limits: LIMITS,
             decision: null,
             isLineEnabled: true,

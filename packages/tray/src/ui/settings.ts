@@ -34,18 +34,21 @@ type PanelBridge = {
     setTheme: (theme: string) => void;
 };
 
-// The text box and slider for one number, and where its value is stored
+// The text box and slider for one number, and where its value is stored. The stored value is the shown one times the
+// scale, such as minutes kept as milliseconds
 type NumberControl = {
     setting: string;
     slotIndex: number | null;
     minimum: number;
+    maximum: number;
+    scale: number;
     textInput: HTMLInputElement;
     rangeInput: HTMLInputElement;
     toggle: HTMLInputElement | null;
     error: HTMLParagraphElement;
 };
 
-const MAXIMUM = 100;
+const DEFAULT_MAXIMUM = 100;
 const DEFAULT_QUIET_START = "23:00";
 const DEFAULT_QUIET_END = "08:00";
 
@@ -74,22 +77,24 @@ async function save(changes: Settings): Promise<void> {
 
 // ********** Building Number Controls **********
 
-function createInput(type: string, className: string, name: string, minimum: number): HTMLInputElement {
+function createInput(type: string, className: string, name: string, minimum: number,
+                     maximum: number): HTMLInputElement {
     let input: HTMLInputElement = document.createElement("input");
 
     input.type = type;
     input.className = className;
     input.min = String(minimum);
-    input.max = String(MAXIMUM);
+    input.max = String(maximum);
     input.step = "1";
     input.setAttribute("aria-label", name);
     return input;
 }
 
-// Slider, text box, and %, with an error line under them
+// Slider, text box, and unit, with an error line under them
 function buildNumberControl(holder: HTMLElement, setting: string, slotIndex: number | null): NumberControl {
     let name: string = holder.dataset.name ?? setting;
     let minimum: number = Number(holder.dataset.min ?? "1");
+    let maximum: number = Number(holder.dataset.max ?? DEFAULT_MAXIMUM);
     let row: HTMLDivElement = document.createElement("div");
     let unit: HTMLSpanElement = document.createElement("span");
     let error: HTMLParagraphElement = document.createElement("p");
@@ -97,8 +102,10 @@ function buildNumberControl(holder: HTMLElement, setting: string, slotIndex: num
         setting: setting,
         slotIndex: slotIndex,
         minimum: minimum,
-        textInput: createInput("number", "text-input", name, minimum),
-        rangeInput: createInput("range", "range-input", `${name} slider`, minimum),
+        maximum: maximum,
+        scale: Number(holder.dataset.scale ?? "1"),
+        textInput: createInput("number", "text-input", name, minimum, maximum),
+        rangeInput: createInput("range", "range-input", `${name} slider`, minimum, maximum),
         toggle: null,
         error: error
     };
@@ -111,7 +118,7 @@ function buildNumberControl(holder: HTMLElement, setting: string, slotIndex: num
     control.textInput.enterKeyHint = "done";
     control.textInput.setAttribute("aria-describedby", error.id);
     unit.className = "unit";
-    unit.textContent = "%";
+    unit.textContent = holder.dataset.unit ?? "%";
     row.className = "number-control";
     row.append(control.rangeInput, control.textInput, unit);
 
@@ -173,7 +180,7 @@ function getControlValue(control: NumberControl): number | null {
         value = getSlots(control.setting)[control.slotIndex]?.level ?? null;
     }
     else if (typeof current[control.setting] === "number") {
-        value = current[control.setting] as number;
+        value = Math.round((current[control.setting] as number) / control.scale);
     }
 
     return value;
@@ -245,7 +252,22 @@ function fill(data: SettingsData): void {
     fillLimitChoices(data);
     fillQuietHours();
     showSavedTheme(String(current.theme ?? "light"));
+    fillHistoryRepair();
     getElement("versionText").textContent = `Version: My Claude Usage ${data.version}`;
+}
+
+// Says when a damaged history file was last repaired, until the history is cleared
+function fillHistoryRepair(): void {
+    let element: HTMLElement = getElement("historyRepaired");
+    let repairedAt: unknown = current.historyRepairedAt;
+
+    element.hidden = typeof repairedAt !== "number";
+
+    if (typeof repairedAt === "number") {
+        let day: string = new Date(repairedAt).toLocaleDateString("en-US", { month: "long", day: "numeric" });
+        element.textContent = `The history file was damaged and repaired on ${day}. The old file is kept as a backup `
+            + "in the app's data folder.";
+    }
 }
 
 // ********** Saving Number Controls **********
@@ -264,14 +286,14 @@ function saveNumberValue(control: NumberControl, value: number): void {
         save({ [control.setting]: slots });
     }
     else {
-        save({ [control.setting]: value });
+        save({ [control.setting]: value * control.scale });
     }
 }
 
 // The text box is checked when the user leaves it; an invalid number isn't saved, and the error says why
 function onTextLeave(control: NumberControl): void {
     let value: number = Number(control.textInput.value.trim());
-    let isValid: boolean = Number.isInteger(value) && value >= control.minimum && value <= MAXIMUM;
+    let isValid: boolean = Number.isInteger(value) && value >= control.minimum && value <= control.maximum;
 
     if (isValid) {
         showError(control, null);
@@ -279,7 +301,7 @@ function onTextLeave(control: NumberControl): void {
         saveNumberValue(control, value);
     }
     else {
-        showError(control, `Use a whole number from ${control.minimum} to ${MAXIMUM}.`);
+        showError(control, `Use a whole number from ${control.minimum} to ${control.maximum}.`);
     }
 }
 

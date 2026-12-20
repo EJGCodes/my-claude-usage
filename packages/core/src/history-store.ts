@@ -5,10 +5,16 @@ import type { StatementSync } from "node:sqlite";
 
 import { createAlertState } from "./alert-rules.ts";
 import type { LimitAlertState } from "./alert-rules.ts";
+import { deleteBackups, repairIfDamaged } from "./history-repair.ts";
+import type { HistoryRepair } from "./history-repair.ts";
 import type { SessionState } from "./session-measure.ts";
+import { createPaceState } from "./pace-alert.ts";
+import type { PaceState } from "./pace-alert.ts";
 import { createToastState } from "./toast-rules.ts";
 import type { ToastLevelState } from "./toast-rules.ts";
 import type { PatternPoint } from "./usage-patterns.ts";
+import type { SplitSnapshot } from "./usage-split.ts";
+import { LimitKind } from "./types.ts";
 import type { Account, LimitReading, SurfaceShare, UsageReading } from "./types.ts";
 
 // Settings that apply to every account use this account id
@@ -18,6 +24,9 @@ const SCHEMA_VERSION = 1;
 const READING_RETENTION = 90 * 24 * 60 * 60 * 1000;
 const HOURLY_RETENTION = 365 * 24 * 60 * 60 * 1000;
 const HOUR = 60 * 60 * 1000;
+
+// The server's split can be a little older than the reading it came with
+const SPLIT_READING_SLACK = 2 * 60 * 1000;
 const SESSION_RETENTION = 14 * 24 * HOUR;
 
 const SCHEMA_SQL = `
@@ -99,16 +108,25 @@ type Row = Record<string, unknown>;
 
 // SQLite history of every reading, plus accounts, alert state, & settings
 export class HistoryStore {
+    private filePath: string;
     private database: DatabaseSync;
+    private repair: HistoryRepair | null;
 
     // ********** Setup **********
 
     public constructor(filePath: string) {
         fs.mkdirSync(path.dirname(filePath), { recursive: true });
+        this.filePath = filePath;
+        this.repair = repairIfDamaged(filePath, SCHEMA_SQL);
         this.database = new DatabaseSync(filePath);
         this.database.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
         this.database.exec(SCHEMA_SQL);
         this.database.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
+    }
+
+    // What was repaired when the file was opened, or null when it was healthy
+    public getRepair(): HistoryRepair | null {
+        return this.repair;
     }
 
     public close(): void {
@@ -254,6 +272,55 @@ export class HistoryStore {
         return points;
     }
 
+    // Each server split since then, with the weekly limit as it was at that moment, oldest first
+    public getSplitHistory(accountID: string, since: number): SplitSnapshot[] {
+        let rows: Row[] = this.prepare(`
+            SELECT s.as_of, s.surface_key, s.percent, (
+                SELECT r.id FROM readings AS r
+                WHERE r.account_id = s.account_id
+                    AND r.limit_key = '${LimitKind.WeeklyAll}'
+                    AND r.taken_at <= s.as_of + ${SPLIT_READING_SLACK}
+                ORDER BY r.taken_at DESC
+                LIMIT 1
+            ) AS reading_id
+            FROM surface_shares AS s
+            WHERE s.account_id = ?
+                AND s.as_of >= ?
+            ORDER BY s.as_of;
+        `).all(accountID, since);
+        let findReading: StatementSync = this.prepare("SELECT percent, resets_at FROM readings WHERE id = ?;");
+        let snapshots: SplitSnapshot[] = [];
+
+        for (let i = 0; i < rows.length; i++) {
+            let last: SplitSnapshot | undefined = snapshots[snapshots.length - 1];
+            let surface: { key: string; percent: number } = {
+                key: String(rows[i]!.surface_key),
+                percent: Number(rows[i]!.percent)
+            };
+
+            if (last != null && last.takenAt == Number(rows[i]!.as_of)) {
+                last.surfaces.push(surface);
+            }
+            else if (rows[i]!.reading_id != null) {
+                let reading: Row = findReading.get(Number(rows[i]!.reading_id))!;
+                let resetsAt: number | null = null;
+
+                if (reading.resets_at != null) {
+                    resetsAt = Number(reading.resets_at);
+                }
+
+                snapshots.push({
+                    takenAt: Number(rows[i]!.as_of),
+                    weeklyPercent: Number(reading.percent),
+                    weeklyResetsAt: resetsAt,
+                    surfaces: [surface]
+                });
+            }
+        }
+
+        return snapshots;
+    }
+
     // ********** Retention **********
 
     // Every reading for 90 days, then hourly averages for a year, then nothing
@@ -290,6 +357,7 @@ export class HistoryStore {
             DELETE FROM hourly_averages;
             DELETE FROM surface_shares;
         `);
+        deleteBackups(this.filePath);
     }
 
     // ********** Alert State **********
@@ -342,6 +410,30 @@ export class HistoryStore {
     public saveToastState(accountID: string, limitKey: string, state: ToastLevelState): void {
         this.prepare("INSERT OR REPLACE INTO alert_states (account_id, limit_key, state_json) VALUES (?, ?, ?);")
             .run(accountID, `toast:${limitKey}`, JSON.stringify(state));
+    }
+
+    // Pace alerts share the table too, under "pace:"
+    public getPaceState(accountID: string, limitKey: string): PaceState {
+        let row: Row | undefined = this.prepare(`
+            SELECT state_json FROM alert_states WHERE account_id = ? AND limit_key = ?;
+        `).get(accountID, `pace:${limitKey}`);
+        let state: PaceState = createPaceState();
+
+        if (row != null) {
+            try {
+                state = { ...state, ...(JSON.parse(String(row.state_json)) as PaceState) };
+            }
+            catch (error) {
+                state = createPaceState();
+            }
+        }
+
+        return state;
+    }
+
+    public savePaceState(accountID: string, limitKey: string, state: PaceState): void {
+        this.prepare("INSERT OR REPLACE INTO alert_states (account_id, limit_key, state_json) VALUES (?, ?, ?);")
+            .run(accountID, `pace:${limitKey}`, JSON.stringify(state));
     }
 
     // ********** Claude Code Sessions **********

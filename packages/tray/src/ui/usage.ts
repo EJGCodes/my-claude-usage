@@ -7,6 +7,7 @@ type PanelLimit = {
     percent: number;
     details: string;
     pace: string | null;
+    usedBy: string | null;
 };
 
 type PanelData = {
@@ -34,6 +35,17 @@ function getElement(id: string): HTMLElement {
 
 // ********** Limits **********
 
+// A smaller line under the limit, when there's something to say
+function appendNote(item: HTMLLIElement, text: string | null): void {
+    if (text != null) {
+        let note: HTMLParagraphElement = document.createElement("p");
+
+        note.className = "limit-note muted-text";
+        note.textContent = text;
+        item.append(note);
+    }
+}
+
 function buildLimitItem(limit: PanelLimit): HTMLLIElement {
     let item: HTMLLIElement = document.createElement("li");
     let title: HTMLParagraphElement = document.createElement("p");
@@ -57,13 +69,8 @@ function buildLimitItem(limit: PanelLimit): HTMLLIElement {
 
     bar.append(fill);
     item.append(title, bar, details);
-
-    if (limit.pace != null) {
-        let pace: HTMLParagraphElement = document.createElement("p");
-        pace.className = "limit-pace muted-text";
-        pace.textContent = limit.pace;
-        item.append(pace);
-    }
+    appendNote(item, limit.usedBy);
+    appendNote(item, limit.pace);
 
     return item;
 }

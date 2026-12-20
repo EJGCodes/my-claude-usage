@@ -23,6 +23,7 @@ export type PanelLimit = {
     percent: number;
     details: string;
     pace: string | null;
+    usedBy: string | null;
 };
 
 export type PanelData = {
@@ -47,18 +48,24 @@ function describePace(runsOut: string | null): string | null {
 }
 
 // "58% used, resets at 11:40 pm" or "58% used, resets on Sunday at 8:00 am"
-function describeLimit(limit: LimitView, usage: LimitUsage | undefined): PanelLimit {
+function describeLimit(limit: LimitView, usage: LimitUsage | undefined, isAppSplitShown: boolean): PanelLimit {
     let details: string = `${Math.round(limit.percent)}% used`;
+    let usedBy: string | null = null;
 
     if (limit.resetsAt != null) {
         details = `${details}, resets ${formatResetPhrase(Date.parse(limit.resetsAt), Date.now())}`;
+    }
+
+    if (isAppSplitShown) {
+        usedBy = usage?.usedBy ?? null;
     }
 
     return {
         title: `${limit.label} limit`,
         percent: limit.percent,
         details: details,
-        pace: describePace(usage?.runsOut ?? null)
+        pace: describePace(usage?.runsOut ?? null),
+        usedBy: usedBy
     };
 }
 
@@ -98,7 +105,7 @@ export class UsageWindow {
 
         // Both lists come from the same shown limits in the same order
         for (let i = 0; i < view.limits.length; i++) {
-            limits.push(describeLimit(view.limits[i]!, usage?.limits[i]));
+            limits.push(describeLimit(view.limits[i]!, usage?.limits[i], settings.isAppSplitShown));
         }
 
         if (usage != null) {

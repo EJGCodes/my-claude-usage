@@ -27,7 +27,9 @@ export type UsageAlert = {
 
 export const AlertKind = {
     Level: "level",
-    QuickNote: "quickNote"
+    Pace: "pace",
+    QuickNote: "quickNote",
+    HistoryRepaired: "historyRepaired"
 } as const;
 
 const HEADS_UP_LEVEL = 75;
@@ -62,7 +64,8 @@ export function checkToastLevels(limit: LimitReading, previous: ToastLevelState,
     return { level: crossed, state: state };
 }
 
-function getName(limit: LimitReading): string {
+// "5-hour", "weekly", "Fable": the name used in "your ___ limit"
+export function getLimitName(limit: LimitReading): string {
     let name: string = limit.label;
 
     if (limit.kind == LimitKind.WeeklyAll) {
@@ -74,7 +77,7 @@ function getName(limit: LimitReading): string {
 
 export function buildLevelAlert(limit: LimitReading, level: number, now: number): UsageAlert {
     let title: string = "My Claude Usage";
-    let body: string = `You've used ${Math.round(limit.percent)}% of your ${getName(limit)} limit.`;
+    let body: string = `You've used ${Math.round(limit.percent)}% of your ${getLimitName(limit)} limit.`;
 
     if (level >= HEADS_UP_LEVEL) {
         title = "Heads up!";

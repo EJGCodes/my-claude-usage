@@ -3,7 +3,8 @@
 
 const ASKING_PARAGRAPH: string = "When the user asks about their usage, limits, reset times, or when they'll run "
     + "out, call mcu_get_usage with isUserAsking true and answer from it, including each limit's runsOut estimate "
-    + "when there is one. Call mcu_get_usage_patterns only when they ask about their usage habits.";
+    + "when there is one, and usedBy when they ask which Claude app used it (\"Roughly\" marks an estimate). "
+    + "Call mcu_get_usage_patterns only when they ask about their usage habits.";
 
 const AUTO_CHECK_INSTRUCTIONS: string[] = [
     "My Claude Usage tracks the user's Claude plan limits.",

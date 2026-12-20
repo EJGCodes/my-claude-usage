@@ -13,6 +13,9 @@ const WEEKLY_WINDOW = 24 * 60 * MINUTE;
 const SESSION_LENGTH = 5 * 60 * MINUTE;
 const MIN_SPAN = 10 * MINUTE;
 
+// A weekly pace measured over less than this is too jumpy to warn about
+const STEADY_SPAN = 6 * 60 * MINUTE;
+
 // The 5-hour limit must have risen this much before its link to the weekly limit is trusted
 const MIN_SESSION_GROWTH = 10;
 
@@ -41,10 +44,9 @@ function getIsSameWindow(point: PatternPoint, limit: LimitReading): boolean {
     return !getIsNewWindow(point.percent, point.resetsAt, limit.percent, limit.resetsAt);
 }
 
-// Points per millisecond since the earliest reading in the pace window; null without 10 minutes of readings
-function getPace(limit: LimitReading, points: PatternPoint[], now: number): number | null {
+// The earliest reading that counts toward the pace: recent enough, and since the last reset
+function findPaceStart(limit: LimitReading, points: PatternPoint[], now: number): PatternPoint | null {
     let earliest: PatternPoint | null = null;
-    let pace: number | null = null;
 
     for (let i = 0; i < points.length; i++) {
         let point: PatternPoint = points[i]!;
@@ -54,6 +56,21 @@ function getPace(limit: LimitReading, points: PatternPoint[], now: number): numb
             earliest = point;
         }
     }
+
+    return earliest;
+}
+
+// Whether a weekly limit's pace covers long enough to warn about
+export function getIsPaceSteady(limit: LimitReading, points: PatternPoint[], now: number): boolean {
+    let earliest: PatternPoint | null = findPaceStart(limit, points, now);
+
+    return earliest != null && (now - earliest.takenAt) >= STEADY_SPAN;
+}
+
+// Points per millisecond since the earliest reading in the pace window; null without 10 minutes of readings
+function getPace(limit: LimitReading, points: PatternPoint[], now: number): number | null {
+    let earliest: PatternPoint | null = findPaceStart(limit, points, now);
+    let pace: number | null = null;
 
     if (earliest != null && (now - earliest.takenAt) >= MIN_SPAN) {
         pace = (limit.percent - earliest.percent) / (now - earliest.takenAt);

@@ -140,6 +140,31 @@
                 </div>
 
                 <div class="subsection">
+                    <h3 class="subsection-title">Pace alerts</h3>
+                    <div class="option">
+                        <label class="check-row">
+                            <input type="checkbox" data-setting="isPaceAlertEnabled" />
+                            <span class="row-label">Warn when a limit will run out before it resets</span>
+                        </label>
+                        <p class="row-hint">One notification per limit, based on your recent pace. It starts over when
+                            the limit resets.</p>
+                    </div>
+                    <div class="option option-plain">
+                        <p class="row-label group-label">5-hour limit: warn when it's this close to running out</p>
+                        <div data-number="paceLeadSession" data-name="5-hour pace alert lead" data-max="120"
+                             data-unit="minutes" data-scale="60000"></div>
+                        <p class="row-hint">Uses your pace over the last 30 minutes.</p>
+                    </div>
+                    <div class="option option-plain">
+                        <p class="row-label group-label">Weekly limits: warn when they'll run out this early</p>
+                        <div data-number="paceLeadWeekly" data-name="Weekly pace alert lead" data-max="72"
+                             data-unit="hours" data-scale="3600000"></div>
+                        <p class="row-hint">Hours before the reset. Uses your pace over the last 24 hours, once there
+                            are 6 hours of it.</p>
+                    </div>
+                </div>
+
+                <div class="subsection">
                     <h3 class="subsection-title">Quiet hours</h3>
                     <div class="option">
                         <label class="check-row">
@@ -185,6 +210,21 @@
                         </label>
                         <p class="row-hint">Shows your usage under the prompt in the terminal, replacing any status
                             line you already have. When off, your own status line keeps showing.</p>
+                    </div>
+                </div>
+            </section>
+
+            <section class="settings-section" aria-labelledby="panelHeading">
+                <h2 id="panelHeading" class="section-title">Usage panel</h2>
+
+                <div class="subsection">
+                    <div class="option">
+                        <label class="check-row">
+                            <input type="checkbox" data-setting="isAppSplitShown" />
+                            <span class="row-label">Show which Claude apps used each limit</span>
+                        </label>
+                        <p class="row-hint">Splits the weekly limit between Claude Code, chats, and Cowork. The 5-hour
+                            split is an estimate, and shows once there's enough use to tell them apart.</p>
                     </div>
                 </div>
             </section>
@@ -282,6 +322,7 @@
                         <button id="clearHistory" class="text-button" type="button">Clear usage history</button>
                         <p class="row-hint">Deletes the readings stored on this computer, so habits and forecasts
                             start over. Settings stay.</p>
+                        <p id="historyRepaired" class="row-hint" hidden="hidden"></p>
                         <p id="clearHistoryResult" class="row-hint" aria-live="polite"></p>
                     </div>
                 </div>

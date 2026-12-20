@@ -1,10 +1,12 @@
 import type { AlertDecision, LimitAlertResult } from "./alert-rules.ts";
 import { formatDuration } from "./forecast.ts";
 import type { Forecast } from "./forecast.ts";
-import { LimitKind } from "./types.ts";
+import { getLimitName } from "./toast-rules.ts";
 import type { LimitReading } from "./types.ts";
 import { formatTime, formatUsageLine } from "./usage-line.ts";
 import type { PhrasingPicker } from "./usage-line.ts";
+import { formatSplit } from "./usage-split.ts";
+import type { UsageSplit } from "./usage-split.ts";
 
 // What mcu_get_usage returns: the pieces separately, plus one example line Claude rewrites in its own words.
 // Kept small, since Claude reads it after every Desktop chat response
@@ -12,12 +14,14 @@ import type { PhrasingPicker } from "./usage-line.ts";
 const GUIDANCE_LEVEL = 75;
 const MINUTE = 60 * 1000;
 
-// runsOut is the forecast in words; null until there are 10 minutes of readings to go on
+// runsOut is the forecast in words; null until there are 10 minutes of readings to go on. usedBy says which Claude
+// apps used the limit, and is left out of routine checks to keep them small
 export type LimitUsage = {
     name: string;
     percent: number;
     resets: string | null;
     runsOut: string | null;
+    usedBy?: string;
 };
 
 export type TaskRise = {
@@ -42,23 +46,13 @@ export type ChatUsageInput = {
     picker: PhrasingPicker;
     limits: LimitReading[];
     forecasts: Map<string, Forecast>;
+    splits: Map<string, UsageSplit>;
     decision: AlertDecision | null;
     isLineEnabled: boolean;
     isStale: boolean;
     lastCheckAt: number | null;
     now: number;
 };
-
-// "5-hour", "weekly", "Fable": the name used in "your ___ limit"
-function getName(limit: LimitReading): string {
-    let name: string = limit.label;
-
-    if (limit.kind == LimitKind.WeeklyAll) {
-        name = "weekly";
-    }
-
-    return name;
-}
 
 function describeForecast(forecast: Forecast | undefined, now: number): string | null {
     let text: string | null = null;
@@ -76,19 +70,26 @@ function describeForecast(forecast: Forecast | undefined, now: number): string |
     return text;
 }
 
-function toLimitUsage(limit: LimitReading, forecast: Forecast | undefined, now: number): LimitUsage {
+function toLimitUsage(limit: LimitReading, forecast: Forecast | undefined, split: UsageSplit | undefined,
+                      now: number): LimitUsage {
     let resets: string | null = null;
 
     if (limit.resetsAt != null) {
         resets = formatTime(limit.resetsAt, now);
     }
 
-    return {
-        name: getName(limit),
+    let usage: LimitUsage = {
+        name: getLimitName(limit),
         percent: Math.round(limit.percent * 10) / 10,
         resets: resets,
         runsOut: describeForecast(forecast, now)
     };
+
+    if (split != null) {
+        usage.usedBy = formatSplit(split);
+    }
+
+    return usage;
 }
 
 function getTaskRises(limits: LimitReading[], decision: AlertDecision | null): TaskRise[] {
@@ -101,7 +102,7 @@ function getTaskRises(limits: LimitReading[], decision: AlertDecision | null): T
 
             if (result.jump != null && limit != null) {
                 rises.push({
-                    name: getName(limit),
+                    name: getLimitName(limit),
                     percent: Math.round(result.jump),
                     isQuickNote: result.isQuickNote
                 });
@@ -131,7 +132,7 @@ function getGuidance(limits: LimitReading[], now: number): string | null {
                 }
             }
 
-            guidance = `${Math.round(limit.percent)}% of the ${getName(limit)} limit used${resetText}; prefer `
+            guidance = `${Math.round(limit.percent)}% of the ${getLimitName(limit)} limit used${resetText}; prefer `
                 + "smaller tasks and fewer subagents.";
         }
     }
@@ -147,7 +148,7 @@ export function buildChatUsage(input: ChatUsageInput): ChatUsage {
 
     for (let i = 0; i < input.limits.length; i++) {
         let limit: LimitReading = input.limits[i]!;
-        limits.push(toLimitUsage(limit, input.forecasts.get(limit.key), input.now));
+        limits.push(toLimitUsage(limit, input.forecasts.get(limit.key), input.splits.get(limit.key), input.now));
     }
 
     if (input.lastCheckAt != null) {

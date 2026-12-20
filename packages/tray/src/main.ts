@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import { app, powerMonitor, shell } from "electron";
+import { app, powerMonitor } from "electron";
 
 import { getDefaultDataDir, LocalAPI, readClaudeCodeLogin, UsageCore } from "@mcu/core";
 import type { ClaudeCodeLogin, Settings } from "@mcu/core";
@@ -12,7 +12,7 @@ import { Notifier } from "./notifier.ts";
 import { TrayMenu } from "./tray-menu.ts";
 import { SettingsWindow } from "./settings-window.ts";
 import { SetupWindow } from "./setup-window.ts";
-import { DOWNLOAD_URL, UpdateCheck } from "./update-check.ts";
+import { UpdateCheck } from "./update-check.ts";
 import { UsageWindow } from "./usage-window.ts";
 import { SignInResult, WebSignIn } from "./web-sign-in.ts";
 
@@ -67,8 +67,7 @@ async function startApp(): Promise<void> {
             onLeftClick: (bounds) => usageWindow.toggle(bounds),
             onOpenSettings: () => settingsWindow.show(),
             onRunSetup: () => setupWindow.show(),
-            onOpenDownload: () => shell.openExternal(DOWNLOAD_URL),
-            getNewVersion: () => updateCheck.getNewVersion()
+            updateCheck: updateCheck
         });
 
         core.subscribe(() => {
@@ -99,6 +98,10 @@ async function startApp(): Promise<void> {
 
         if (process.argv.includes("--test-toast")) {
             showTestToast(notifier, core);
+        }
+
+        if (process.argv.includes("--check-updates")) {
+            updateCheck.checkNow();
         }
 
         // Starting the app again, such as from the Start Menu, opens Settings in the copy that's running

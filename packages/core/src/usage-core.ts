@@ -12,7 +12,15 @@ import type { Settings } from "./settings.ts";
 import { mergeStatusLine, parseStatusLineLimits } from "./status-line-input.ts";
 import type { StatusLineLimit } from "./status-line-input.ts";
 import { LimitKind, StaleReason } from "./types.ts";
-import type { Account, LimitReading, LimitView, StaleReasonValue, UsageReading, UsageView } from "./types.ts";
+import type {
+    Account,
+    LimitReading,
+    LimitView,
+    StaleReasonValue,
+    SurfaceShare,
+    UsageReading,
+    UsageView
+} from "./types.ts";
 import { FetchOutcome, fetchOAuthUsage } from "./usage-client.ts";
 import type { FetchResult } from "./usage-client.ts";
 import { buildChatUsage } from "./chat-usage.ts";
@@ -21,6 +29,10 @@ import { buildLimitPattern, getPatternSince } from "./usage-patterns.ts";
 import { forecastLimit, getForecastWindow } from "./forecast.ts";
 import type { Forecast } from "./forecast.ts";
 import type { LimitPattern, PatternPoint } from "./usage-patterns.ts";
+import { estimateSessionSplit, getSplitSince, getWeeklySplit } from "./usage-split.ts";
+import type { UsageSplit } from "./usage-split.ts";
+import { buildPaceAlert, checkPace } from "./pace-alert.ts";
+import type { PaceCheck, PaceLeads } from "./pace-alert.ts";
 import { createSessionState, measureSession } from "./session-measure.ts";
 import type { SessionRise, SessionState } from "./session-measure.ts";
 import {
@@ -150,6 +162,7 @@ export class UsageCore {
         this.lastCheckAt = reading.takenAt;
         this.staleReason = StaleReason.None;
         this.checkToastLevels(accountID);
+        this.checkPaceAlerts(accountID);
     }
 
     // Takes the stdin JSON Claude Code gives the status line; it costs no request, so it eases polling
@@ -467,6 +480,7 @@ export class UsageCore {
             usage = buildChatUsage({
                 picker: pickRandomPhrasing,
                 forecasts: this.getForecasts(limits, now),
+                splits: this.getSplits(limits, isRoutine),
                 limits: limits,
                 decision: decision,
                 isLineEnabled: this.settings.isDesktopChatLineEnabled,
@@ -477,6 +491,35 @@ export class UsageCore {
         }
 
         return usage;
+    }
+
+    // Which apps used the weekly and 5-hour limits; the server doesn't split the others. Routine checks skip it
+    private getSplits(limits: LimitReading[], isRoutine: boolean): Map<string, UsageSplit> {
+        let splits: Map<string, UsageSplit> = new Map();
+
+        if (this.account != null && this.latest != null && !isRoutine) {
+            let surfaces: SurfaceShare[] | null = this.latest.surfaces;
+
+            for (let i = 0; i < limits.length; i++) {
+                let limit: LimitReading = limits[i]!;
+                let split: UsageSplit | null = null;
+
+                if (limit.kind == LimitKind.WeeklyAll) {
+                    split = getWeeklySplit(surfaces);
+                }
+                else if (limit.kind == LimitKind.Session && limit.resetsAt != null) {
+                    let since: number = getSplitSince(limit.resetsAt);
+                    split = estimateSessionSplit(limit, surfaces,
+                                                 this.store.getSplitHistory(this.account.accountID, since));
+                }
+
+                if (split != null) {
+                    splits.set(limit.key, split);
+                }
+            }
+        }
+
+        return splits;
     }
 
     // Stored habits per limit over the last 90 days; served only when the user asks about them
@@ -712,6 +755,21 @@ export class UsageCore {
 
     public clearHistory(): void {
         this.store.clearHistory();
+        this.updateSettings({ historyRepairedAt: null });
+    }
+
+    // Settings keeps showing the repair, since the toast may come during quiet hours
+    private reportHistoryRepair(): void {
+        if (this.store.getRepair() != null) {
+            this.updateSettings({ historyRepairedAt: Date.now() });
+            this.emitAlert({
+                kind: AlertKind.HistoryRepaired,
+                title: "Usage history repaired",
+                body: "The history file was damaged, so everything readable was moved to a new one. The old file is "
+                    + "kept as a backup.",
+                originPids: []
+            });
+        }
     }
 
     // ********** View **********
@@ -857,6 +915,31 @@ export class UsageCore {
         }
     }
 
+    // Once per limit per window. While alerts are off nothing is marked as warned, so turning them on works right away
+    private checkPaceAlerts(accountID: string): void {
+        if (this.settings.isPaceAlertEnabled) {
+            let limits: LimitReading[] = this.getShownLimits();
+            let now: number = Date.now();
+            let forecasts: Map<string, Forecast> = this.getForecasts(limits, now);
+            let leads: PaceLeads = { session: this.settings.paceLeadSession, weekly: this.settings.paceLeadWeekly };
+
+            for (let i = 0; i < limits.length; i++) {
+                let limit: LimitReading = limits[i]!;
+                let forecast: Forecast | null = forecasts.get(limit.key) ?? null;
+                let points: PatternPoint[] = this.store.getPatternHistory(accountID, limit.key,
+                                                                          now - getForecastWindow(limit));
+                let check: PaceCheck = checkPace(limit, forecast, points,
+                                                 this.store.getPaceState(accountID, limit.key), leads, now);
+
+                this.store.savePaceState(accountID, limit.key, check.state);
+
+                if (check.isWarning) {
+                    this.emitAlert(buildPaceAlert(limit, forecast!.runsOutAt!, now));
+                }
+            }
+        }
+    }
+
     private emitQuickNote(subject: string, decision: AlertDecision): void {
         if (decision.isQuickNote && this.settings.isQuickNoteEnabled) {
             this.emitAlert({
@@ -919,6 +1002,7 @@ export class UsageCore {
             this.lastCheckAt = this.latest?.takenAt ?? null;
         }
 
+        this.reportHistoryRepair();
         this.heartbeatTimer = setInterval(() => this.onHeartbeat(), HEARTBEAT_INTERVAL);
         await this.pollNow();
     }
