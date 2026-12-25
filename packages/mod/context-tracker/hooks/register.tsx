@@ -6,19 +6,33 @@ import { trySetAppSetting } from "./app-settings";
 import { readContext } from "./context";
 import { findDataFolder, readIsShown } from "./data-folder";
 
-// Shows what fills the context window in a panel above the prompt, in the terminal and the desktop app's Code tab.
-// /context-panel turns it on or off, through the My Claude Usage app's setting
+// Shows what fills the context window in a panel above the prompt, in the terminal, the desktop app's Code tab, and
+// VS Code. /context-panel turns it on or off: through the My Claude Usage app's setting when the app is running, or
+// on its own when it isn't, so the mod also works without the app
 
 const REFRESH_INTERVAL = 5000;
 const COMMAND = "context-panel";
 const SETTING = "isModContextShown";
 
+// Where the switch is kept when the My Claude Usage app isn't there to keep it
+const STORED_SWITCH = "isShown";
+
 // Narrower than this, the bar goes and the number stays
 const MIN_BAR_COLUMNS = 70;
 const BAR_WIDTH = 48;
 
+// VS Code's bar is one color that warms as the window fills, as Claude's own context meter does: blue (the messages
+// blue of the desktop panel), then yellow, then red as compaction nears. It shrinks with a narrow chat, down to a
+// short stub
+const NORMAL_COLOR = "#5b8def";
+const WARNING_LEVEL = 70;
+const URGENT_LEVEL = 85;
+const VSCODE_LABEL_ROOM = 20;
+const MIN_VSCODE_BAR_WIDTH = 12;
+
 // Space between the panel's content and its edges
 const EDGE_SPACE = 2;
+
 
 // Checked in order, so "MCP tools" is MCP rather than tools
 const SHORT_NAMES: [string, string][] = [
@@ -47,7 +61,8 @@ async function refreshContext($: EngineInterface): Promise<void> {
 }
 
 async function refreshIsShown($: EngineInterface, folder: string | null): Promise<void> {
-    let next: boolean = await readIsShown($, folder);
+    let stored: unknown = await $.store.get(STORED_SWITCH);
+    let next: boolean = await readIsShown($, folder, stored !== false);
 
     // Writing redraws the band, so only a real change is written
     if ((await read($, IS_SHOWN)) != next) {
@@ -67,16 +82,18 @@ async function runCommand($: EngineInterface, args: string, folder: string | nul
             next = word == "on";
         }
 
-        if (folder != null && (await trySetAppSetting($, folder, SETTING, next))) {
-            await update($, IS_SHOWN, () => next);
-            text = "Context panel is off.";
+        // The app's setting when it's running, so its settings window agrees; otherwise this mod keeps its own
+        let isSetInApp: boolean = folder != null && (await trySetAppSetting($, folder, SETTING, next));
 
-            if (next) {
-                text = "Context panel is on.";
-            }
+        if (!isSetInApp) {
+            await $.store.set(STORED_SWITCH, next);
         }
-        else {
-            text = "My Claude Usage isn't running, so the context panel can't be changed right now.";
+
+        await update($, IS_SHOWN, () => next);
+        text = "Context panel is off.";
+
+        if (next) {
+            text = "Context panel is on.";
         }
     }
 
@@ -105,6 +122,19 @@ function getShortName(name: string): string {
     return short;
 }
 
+function getLevelColor(percent: number): string {
+    let color: string = NORMAL_COLOR;
+
+    if (percent >= URGENT_LEVEL) {
+        color = "error";
+    }
+    else if (percent >= WARNING_LEVEL) {
+        color = "warning";
+    }
+
+    return color;
+}
+
 // ********** Lifecycle **********
 
 export const register: Register = (on) => {
@@ -126,24 +156,28 @@ export const register: Register = (on) => {
         return next(e);
     });
 
-    // The context changes with each reply and each compaction; a subagent's turns don't fill this window
-    on("turn.complete", async ($, e, next) => {
-        if (e.agentId == null) {
+    // Fires once the engine has measured a main-thread turn; turn.complete can come before that and read the old fill
+    on("session.measure", async ($, e, next) => {
+        if (e.changed.includes("context")) {
             await refreshContext($);
         }
 
         return next(e);
     });
 
+    // Compaction always goes ahead, even when refreshing the bar fails
     on("session.compact", async ($, e, next) => {
         let result = await next(e);
 
         await refreshContext($);
         return result;
-    });
+    }).catch(($, e, next) => next(e));
 
+    // A failure still answers, so the command never hangs or shows an error
     on("command.run", { command: COMMAND }, async ($, e) => {
         return { text: await runCommand($, e.args, folder), isTextDisplayOnly: true };
+    }).catch(() => {
+        return { text: "The context panel couldn't be changed. Try again in a moment.", isTextDisplayOnly: true };
     });
 
     on("ui.render", { component: "AbovePrompt" }, async ($, e, next) => {
@@ -160,6 +194,25 @@ export const register: Register = (on) => {
         let swatchWidth: number = 1;
         let swatchHeight: number = 0.5;
         let trackColor: string = "promptBorder";
+
+        // VS Code's chat is usually narrow, so there it's one bar beside the number, with no legend, and the same
+        // space above and below
+        if (e.surface == "vscode") {
+            let width: number = Math.min(Math.max(e.props.bodyColumns - VSCODE_LABEL_ROOM, MIN_VSCODE_BAR_WIDTH),
+                                         BAR_WIDTH);
+
+            return (
+                <Box flexWrap="wrap" justifyContent="center" alignItems="center" gap={1} paddingX={EDGE_SPACE}
+                     paddingTop={1} paddingBottom={1}>
+                    <Text weight="semibold">Context:</Text>
+                    <Box width={width} height={barHeight} flexShrink={0} backgroundColor={trackColor}>
+                        <Box width={`${Math.min(Math.max(context.percent, 0), 100)}%`} height={barHeight}
+                             backgroundColor={getLevelColor(context.percent)} />
+                    </Box>
+                    <Text weight="semibold" tabular>{`${context.percent}%`}</Text>
+                </Box>
+            );
+        }
 
         // A terminal draws whole cells only
         if (e.surface == "terminal") {
@@ -200,7 +253,8 @@ export const register: Register = (on) => {
                     ))}
                     {context.reserveShare > 0 && (
                         <Box gap={1} alignItems="center" flexShrink={0}>
-                            <Box width={swatchWidth} height={swatchHeight} flexShrink={0} backgroundColor="inactive" />
+                            <Box width={swatchWidth} height={swatchHeight} flexShrink={0}
+                                 backgroundColor="inactive" />
                             <Text size="caption">{RESERVE_NAME}</Text>
                         </Box>
                     )}

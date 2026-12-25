@@ -1,0 +1,9 @@
+{
+    "name": "mcu-mods",
+    "description": "Mods for Claude Code from the My Claude Usage project: your plan limits and what fills the context window, above the prompt. Unofficial and not affiliated with Anthropic",
+    "owner": { "name": "My Claude Usage contributors" },
+    "plugins": [
+        { "name": "plan-limits-tracker", "source": "./packages/mod/plan-limits-tracker" },
+        { "name": "context-tracker", "source": "./packages/mod/context-tracker" }
+    ]
+}

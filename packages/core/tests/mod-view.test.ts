@@ -55,4 +55,19 @@ describe("mod view", () => {
                      "At this pace, your 5-hour limit runs out in about 40 minutes, around 12:40 pm");
         assert.equal(build({}, true).note, "Last checked at 11:30 am, so it may be higher now");
     });
+
+    it("shouldNameEachLimitsKindAndTheWeeklySwitchLevel", () => {
+        let view: ModView = buildModView({
+            limits: [makeLimit("session", "5-hour", 10), makeLimit("weekly_all", "Weekly", 20),
+                     makeLimit("weekly_scoped", "Fable", 30)],
+            forecasts: new Map(),
+            settings: { ...DEFAULT_SETTINGS, menuWeeklySwitchLevel: 85 },
+            isStale: false,
+            lastCheckAt: null,
+            now: NOW
+        });
+
+        assert.deepEqual(view.limits.map((limit) => limit.kind), ["session", "weekly", "fable"]);
+        assert.equal(view.weeklySwitchLevel, 85);
+    });
 });

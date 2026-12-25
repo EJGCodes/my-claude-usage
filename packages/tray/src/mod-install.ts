@@ -18,10 +18,14 @@ export const ModName = {
 
 const MOD_NAMES: string[] = [ModName.Limits, ModName.Context];
 
+// isFromElsewhere means the person installed the mod themselves, such as from GitHub; the app leaves that copy alone
+// rather than adding a second one
 export type ModStatus = {
     isAvailable: boolean;
     isInstalled: boolean;
     isCurrent: boolean;
+    isFromElsewhere: boolean;
+    pluginID: string | null;
 };
 
 // Which mods to have after setup applies: each one's name and whether it's wanted
@@ -76,14 +80,20 @@ export async function getModStatuses(modDir: string): Promise<Map<string, ModSta
 
     for (let i = 0; i < MOD_NAMES.length; i++) {
         let name: string = MOD_NAMES[i]!;
-        let plugin: PluginEntry | undefined = plugins.find((entry) => entry.id === getPluginID(name));
+        let ours: PluginEntry | undefined = plugins.find((entry) => entry.id === getPluginID(name));
+        let other: PluginEntry | undefined = plugins.find((entry) => String(entry.id).startsWith(`${name}@`));
+        let plugin: PluginEntry | undefined = ours ?? other;
         let folder: string | null = plugin?.readFromFolder ?? null;
+        let isFromElsewhere: boolean = ours == null && other != null;
+        let isFromThisCopy: boolean = folder != null && path.resolve(folder) == path.resolve(modDir, name);
 
-        // Each mod sits in its own folder inside the app's mod folder
+        // Each mod sits in its own folder inside the app's mod folder; one installed some other way counts as set up
         statuses.set(name, {
             isAvailable: result.code == 0,
             isInstalled: plugin != null,
-            isCurrent: plugin?.enabled === true && folder != null && path.resolve(folder) == path.resolve(modDir, name)
+            isCurrent: plugin?.enabled === true && (isFromThisCopy || isFromElsewhere),
+            isFromElsewhere: isFromElsewhere,
+            pluginID: plugin?.id ?? null
         });
     }
 
@@ -107,7 +117,7 @@ export async function applyModChoices(modDir: string, choices: ModChoice[],
     let isStale: boolean = choices.some((choice) => {
         let status: ModStatus | undefined = statuses.get(choice.name);
 
-        return status?.isInstalled === true && !status.isCurrent;
+        return status?.isInstalled === true && !status.isCurrent && !status.isFromElsewhere;
     });
     let isApplied: boolean = true;
 
@@ -121,9 +131,14 @@ export async function applyModChoices(modDir: string, choices: ModChoice[],
 
     for (let i = 0; i < choices.length; i++) {
         let choice: ModChoice = choices[i]!;
-        let isInstalled: boolean = statuses.get(choice.name)?.isInstalled === true && !isStale;
+        let status: ModStatus | undefined = statuses.get(choice.name);
+        let isInstalled: boolean = status?.isInstalled === true && (!isStale || status.isFromElsewhere);
 
-        if (choice.isWanted && !isInstalled) {
+        // Turning off a copy installed some other way takes that copy out
+        if (!choice.isWanted && status?.isFromElsewhere === true && status.pluginID != null) {
+            await runClaude(["plugin", "uninstall", status.pluginID]);
+        }
+        else if (choice.isWanted && !isInstalled) {
             let result: ClaudeResult = await runClaude(["plugin", "install", getPluginID(choice.name), "--scope",
                                                         "user"]);
             isApplied = isApplied && result.code == 0;

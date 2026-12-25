@@ -18,6 +18,9 @@ const CONTEXT_USAGE = {
     }
 };
 
+// What session.usage answers; a test that changes it sets it back
+let currentUsage: unknown = CONTEXT_USAGE;
+
 const BAND = {
     plugin: "context-tracker",
     component: "AbovePrompt",
@@ -32,12 +35,19 @@ const BAND = {
     }
 } as const;
 
+// Runs one of the mod's commands the way the prompt does
+function runCommand($: any, command: string, args: string): Promise<any> {
+    return $.command.run({ command: command, args: args });
+}
+
 // Starts a session; settings is the app's mod.json text, or null when the app isn't running
 async function startWith($: any, on: any, settings: string | null): Promise<void> {
     mock.env(on, { APPDATA: "C:/Data" });
     mock.clock(on, { now: 0 });
+    mock.store(on);
     on("session.start", (_: unknown, e: any) => ({ cwd: e.cwd }));
-    on("session.usage", () => ({ value: CONTEXT_USAGE }));
+    on("session.usage", () => ({ value: currentUsage }));
+    on("session.measure", (_: unknown, e: any) => ({ changed: e.changed }));
     on("command.register", () => ({ value: {} }));
     on("command.run", () => ({ text: "engine" }));
     on("fs.read", (_: unknown, e: any) => {
@@ -82,11 +92,47 @@ for (const [when, settings] of SHOWN_CASES) {
     });
 }
 
+// Each case: the percentage, then the bar's color in VS Code
+const LEVEL_CASES: [number, string][] = [
+    [31, "#5b8def"],
+    [75, "warning"],
+    [90, "error"]
+];
+
+for (const [percent, color] of LEVEL_CASES) {
+    test(`colors VS Code's one bar ${color} at ${percent}%, without the legend`, async ($, on) => {
+        currentUsage = { context: { breakdown: { ...CONTEXT_USAGE.context.breakdown, percentage: percent } } };
+        await startWith($, on, null);
+
+        let ui = await $.ui.mount({ ...BAND, surface: "vscode", props: { ...BAND.props, bodyColumns: 40 } });
+        let fill: any = (await ui.findAll({ type: "Box" })).find((box: any) => box.props?.width === `${percent}%`);
+
+        expect(fill?.props?.backgroundColor).toBe(color);
+        expect((await ui.find({ type: "Text", text: new RegExp(`^${percent}%$`) }))?.text).toBe(`${percent}%`);
+        expect(await ui.find({ type: "Text", text: /^Messages$/ })).toBeUndefined();
+        await ui.unmount();
+        currentUsage = CONTEXT_USAGE;
+    });
+}
+
+test("updates the number once the engine measures a turn", async ($, on) => {
+    await startWith($, on, null);
+    currentUsage = { context: { breakdown: { ...CONTEXT_USAGE.context.breakdown, percentage: 45 } } };
+    await $.session.measure({ context: { window: 200000, tokens: 90000, percent: 45 }, rateLimits: [],
+                              changed: ["context"] });
+
+    let ui = await $.ui.mount({ ...BAND, surface: "desktop" });
+
+    expect((await ui.find({ type: "Text", text: /^45%$/ }))?.text).toBe("45%");
+    await ui.unmount();
+    currentUsage = CONTEXT_USAGE;
+});
+
 test("colors MCP pink and gives gray categories the village colors", async ($, on) => {
     await startWith($, on, null);
 
     let ui = await $.ui.mount({ ...BAND, surface: "desktop" });
-    let squares = await ui.findAll({ type: "Box", width: 1 });
+    let squares = (await ui.findAll({ type: "Box" })).filter((box: any) => box.props?.width === 1);
     let colors: string[] = squares.map((square: any) => String(square.props?.backgroundColor ?? ""));
 
     expect(colors).toContain("#5b8def");
@@ -109,13 +155,18 @@ test("hides when the app's setting is off, and the command turns it on", async (
 
     expect(await ui.find({ type: "Text", text: /engine/ })).toBeDefined();
     await ui.unmount();
-    expect((await $.command.run({ command: "context-panel", args: "" })).text).toBe("Context panel is on.");
+    expect((await runCommand($, "context-panel", "")).text).toBe("Context panel is on.");
     expect(sent).toEqual(["{\"isModContextShown\":true}"]);
 });
 
-test("says so when the app isn't running to take the change", async ($, on) => {
+test("switches itself off and on when the app isn't there to keep the setting", async ($, on) => {
     await startWith($, on, null);
 
-    expect((await $.command.run({ command: "context-panel", args: "off" })).text)
-        .toBe("My Claude Usage isn't running, so the context panel can't be changed right now.");
+    expect((await runCommand($, "context-panel", "off")).text).toBe("Context panel is off.");
+
+    let ui = await $.ui.mount({ ...BAND, surface: "desktop" });
+
+    expect(await ui.find({ type: "Text", text: /engine/ })).toBeDefined();
+    await ui.unmount();
+    expect((await runCommand($, "context-panel", "")).text).toBe("Context panel is on.");
 });

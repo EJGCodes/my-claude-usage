@@ -18,7 +18,18 @@ export const ModTone = {
 
 export type ModToneValue = (typeof ModTone)[keyof typeof ModTone];
 
+// Which limit this is, so the mod can choose one to show where there's room for only one
+export const ModLimitKind = {
+    Session: "session",
+    Weekly: "weekly",
+    Fable: "fable",
+    Other: "other"
+} as const;
+
+export type ModLimitKindValue = (typeof ModLimitKind)[keyof typeof ModLimitKind];
+
 export type ModLimit = {
+    kind: ModLimitKindValue;
     label: string;
     percent: number;
     tone: ModToneValue;
@@ -32,6 +43,7 @@ export type ModView = {
     isLimitsOn: boolean;
     isFull: boolean;
     isContextShown: boolean;
+    weeklySwitchLevel: number;
     limits: ModLimit[];
     note: string | null;
 };
@@ -56,6 +68,22 @@ function getTone(percent: number, settings: Settings): ModToneValue {
     }
 
     return tone;
+}
+
+function getKind(limit: LimitReading): ModLimitKindValue {
+    let kind: ModLimitKindValue = ModLimitKind.Other;
+
+    if (limit.kind == "session") {
+        kind = ModLimitKind.Session;
+    }
+    else if (limit.kind == "weekly_all") {
+        kind = ModLimitKind.Weekly;
+    }
+    else if (limit.kind == "weekly_scoped" && limit.label.toLowerCase() == "fable") {
+        kind = ModLimitKind.Fable;
+    }
+
+    return kind;
 }
 
 // The limit that runs out soonest, when one will before it resets
@@ -92,6 +120,7 @@ export function buildModView(input: ModViewInput): ModView {
 
         highest = Math.max(highest, limit.percent);
         limits.push({
+            kind: getKind(limit),
             label: limit.label,
             percent: Math.round(limit.percent),
             tone: getTone(limit.percent, input.settings),
@@ -111,6 +140,7 @@ export function buildModView(input: ModViewInput): ModView {
         isLimitsOn: input.settings.isModEnabled,
         isFull: input.settings.isModFull,
         isContextShown: input.settings.isModContextShown,
+        weeklySwitchLevel: input.settings.menuWeeklySwitchLevel,
         limits: limits,
         note: note
     };

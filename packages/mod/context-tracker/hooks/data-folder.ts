@@ -22,9 +22,10 @@ export async function findDataFolder($: EngineInterface): Promise<string | null>
     return folder;
 }
 
-// The app's setting for this panel. The breakdown doesn't need the app, so while it isn't running the panel shows
-export async function readIsShown($: EngineInterface, folder: string | null): Promise<boolean> {
-    let isShown: boolean = true;
+// The app's setting for this panel. The breakdown doesn't need the app, so while it isn't running, or isn't
+// installed, the mod's own stored switch decides
+export async function readIsShown($: EngineInterface, folder: string | null, isStoredOn: boolean): Promise<boolean> {
+    let isShown: boolean = isStoredOn;
 
     try {
         let parsed: { isContextShown?: unknown } = JSON.parse(await $.fs.read(`${folder}/mod.json`));
@@ -34,7 +35,7 @@ export async function readIsShown($: EngineInterface, folder: string | null): Pr
         }
     }
     catch (error) {
-        isShown = true;
+        isShown = isStoredOn;
     }
 
     return isShown;

@@ -20,6 +20,9 @@ const VIEW: ModView = {
     note: "At this pace, your 5-hour limit runs out in about 40 minutes"
 };
 
+// The model the context breakdown names; a test that changes it sets it back
+let currentModel: string = "claude-opus-5-5";
+
 const BAND = {
     plugin: "plan-limits-tracker",
     component: "AbovePrompt",
@@ -34,11 +37,17 @@ const BAND = {
     }
 } as const;
 
+// Runs one of the mod's commands the way the prompt does
+function runCommand($: any, command: string, args: string): Promise<any> {
+    return $.command.run({ command: command, args: args });
+}
+
 // Starts a session with this text in the app's file; null means there's no file
 async function startWith($: any, on: any, text: string | null): Promise<void> {
     mock.env(on, { APPDATA: "C:/Data" });
     mock.clock(on, { now: NOW });
     on("session.start", (_: unknown, e: any) => ({ cwd: e.cwd }));
+    on("session.usage", () => ({ value: { context: { window: 200000, breakdown: { model: currentModel } } } }));
     on("command.register", () => ({ value: {} }));
     on("command.run", () => ({ text: "engine" }));
     on("fs.read", (_: unknown, e: any) => {
@@ -75,6 +84,83 @@ test("shows every limit on both surfaces, Fable on its own row", async ($, on) =
         await ui.unmount();
     }
 });
+
+type VSCodeBand = {
+    barred: string;
+    fills: string[];
+    texts: string[];
+};
+
+// Draws the VS Code band for this file at this width: the label of the first limit, which a narrow band gives the bar,
+// the bars' fill colors, and every text
+async function mountVSCode($: any, on: any, view: ModView, columns: number): Promise<VSCodeBand> {
+    await startWith($, on, JSON.stringify(view));
+
+    let ui = await $.ui.mount({ ...BAND, surface: "vscode", props: { ...BAND.props, bodyColumns: columns } });
+    let texts: string[] = (await ui.findAll({ type: "Text" })).map((text: any) => String(text.text));
+    let fills: string[] = (await ui.findAll({ type: "Box" }))
+        .filter((box: any) => /%$/.test(String(box.props?.width ?? "")) && box.props?.backgroundColor != null)
+        .map((box: any) => String(box.props?.backgroundColor));
+
+    await ui.unmount();
+    return { barred: texts.find((text) => text != "Limits:") ?? "", fills: fills, texts: texts };
+}
+
+test("narrow VS Code gives the 5-hour limit the orange bar and the others their numbers", async ($, on) => {
+    let calm: ModView = { ...VIEW, limits: [VIEW.limits[0]!, { ...VIEW.limits[1]!, percent: 50 }, VIEW.limits[2]!] };
+    let band: VSCodeBand = await mountVSCode($, on, calm, 40);
+
+    expect(band.barred).toBe("5-hour");
+    expect(band.texts).toContain("Limits:");
+    expect(band.fills).toEqual(["claude"]);
+    expect(band.texts).toContain("50%");
+    expect(band.texts).toContain("5%");
+});
+
+test("the narrowest VS Code shows every limit as text", async ($, on) => {
+    let band: VSCodeBand = await mountVSCode($, on, VIEW, 30);
+
+    expect(band.texts).toContain("Limits:");
+    expect(band.fills).toEqual([]);
+    expect(band.texts).toContain("42%");
+    expect(band.texts).toContain("91%");
+    expect(band.texts).toContain("5%");
+});
+
+test("wide VS Code shows every bar in full, all orange", async ($, on) => {
+    let band: VSCodeBand = await mountVSCode($, on, VIEW, 120);
+
+    expect(band.texts).toContain("Limits:");
+    expect(band.fills).toEqual(["claude", "claude", "claude"]);
+});
+
+test("switches to the weekly limit once it reaches the switch level", async ($, on) => {
+    expect((await mountVSCode($, on, VIEW, 40)).barred).toBe("Weekly");
+});
+
+test("follows the app's switch level", async ($, on) => {
+    expect((await mountVSCode($, on, { ...VIEW, weeklySwitchLevel: 95 }, 40)).barred).toBe("5-hour");
+});
+
+// Each case: Fable's percentage, then the label shown while Fable answers (5-hour is at 42%)
+const FABLE_CASES: [number, string][] = [
+    [60, "Fable"],
+    [5, "5-hour"]
+];
+
+for (const [fablePercent, expected] of FABLE_CASES) {
+    test(`gives ${expected} the bar while Fable answers with Fable at ${fablePercent}%`, async ($, on) => {
+        let fable = { ...VIEW.limits[2]!, percent: fablePercent };
+        let limits = [VIEW.limits[0]!, { ...VIEW.limits[1]!, percent: 50 }, fable];
+
+        currentModel = "claude-fable-5-2";
+
+        let band: VSCodeBand = await mountVSCode($, on, { ...VIEW, limits: limits }, 40);
+
+        currentModel = "claude-opus-5-5";
+        expect(band.barred).toBe(expected);
+    });
+}
 
 test("adds resets and the pace in the full style", async ($, on) => {
     await startWith($, on, JSON.stringify({ ...VIEW, isFull: true }));
@@ -113,8 +199,8 @@ test("the panel command changes the app's setting", async ($, on) => {
     });
     await startWith($, on, JSON.stringify(VIEW));
 
-    expect((await $.command.run({ command: "limits-panel", args: "off" })).text).toBe("Limits panel is off.");
-    expect((await $.command.run({ command: "limits-panel", args: "maybe" })).text)
+    expect((await runCommand($, "limits-panel", "off")).text).toBe("Limits panel is off.");
+    expect((await runCommand($, "limits-panel", "maybe")).text)
         .toBe("Use /limits-panel, /limits-panel on, or /limits-panel off.");
     expect(sent).toEqual(["{\"isModEnabled\":false}"]);
 });
