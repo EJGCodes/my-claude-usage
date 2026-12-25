@@ -17,18 +17,18 @@ const SETTING = "isModContextShown";
 // Where the switch is kept when the My Claude Usage app isn't there to keep it
 const STORED_SWITCH = "isShown";
 
-// Narrower than this, the bar goes and the number stays
-const MIN_BAR_COLUMNS = 70;
+// The same on every surface: the bar shrinks with a narrow panel, down to a short stub, and the legend hides below
+// this width
+const MIN_LEGEND_COLUMNS = 70;
 const BAR_WIDTH = 48;
+const LABEL_ROOM = 20;
+const MIN_BAR_WIDTH = 12;
 
 // VS Code's bar is one color that warms as the window fills, as Claude's own context meter does: blue (the messages
-// blue of the desktop panel), then yellow, then red as compaction nears. It shrinks with a narrow chat, down to a
-// short stub
+// blue of the desktop panel), then yellow, then red as compaction nears
 const NORMAL_COLOR = "#5b8def";
 const WARNING_LEVEL = 70;
 const URGENT_LEVEL = 85;
-const VSCODE_LABEL_ROOM = 20;
-const MIN_VSCODE_BAR_WIDTH = 12;
 
 // Space between the panel's content and its edges
 const EDGE_SPACE = 2;
@@ -188,7 +188,8 @@ export const register: Register = (on) => {
         }
 
         let { Box, Text } = $.ui.resolve(e);
-        let hasBar: boolean = e.props.bodyColumns >= MIN_BAR_COLUMNS;
+        let hasLegend: boolean = e.props.bodyColumns >= MIN_LEGEND_COLUMNS;
+        let barWidth: number = Math.min(Math.max(e.props.bodyColumns - LABEL_ROOM, MIN_BAR_WIDTH), BAR_WIDTH);
         let barHeight: number = 0.5;
         // One column wide and half a row tall is about square in the desktop app; a terminal draws a whole cell
         let swatchWidth: number = 1;
@@ -198,14 +199,11 @@ export const register: Register = (on) => {
         // VS Code's chat is usually narrow, so there it's one bar beside the number, with no legend, and the same
         // space above and below
         if (e.surface == "vscode") {
-            let width: number = Math.min(Math.max(e.props.bodyColumns - VSCODE_LABEL_ROOM, MIN_VSCODE_BAR_WIDTH),
-                                         BAR_WIDTH);
-
             return (
                 <Box flexWrap="wrap" justifyContent="center" alignItems="center" gap={1} paddingX={EDGE_SPACE}
                      paddingTop={1} paddingBottom={1}>
                     <Text weight="semibold">Context:</Text>
-                    <Box width={width} height={barHeight} flexShrink={0} backgroundColor={trackColor}>
+                    <Box width={barWidth} height={barHeight} flexShrink={0} backgroundColor={trackColor}>
                         <Box width={`${Math.min(Math.max(context.percent, 0), 100)}%`} height={barHeight}
                              backgroundColor={getLevelColor(context.percent)} />
                     </Box>
@@ -221,29 +219,26 @@ export const register: Register = (on) => {
             trackColor = "userMessageBackground";
         }
 
-        // Everything centered: the bar beside its label, then each category
+        // Everything centered: the bar beside its label, then each category when there's room
         return (
             <Box flexDirection="column" alignItems="center" rowGap={1} paddingX={EDGE_SPACE}>
                 <Box gap={1} alignItems="center" justifyContent="center">
                     <Text weight="semibold">Context:</Text>
                     <Box gap={1} alignItems="center">
-                        {hasBar && (
-                            <Box width={BAR_WIDTH} height={barHeight} flexShrink={0} backgroundColor={trackColor}>
-                                {context.parts.map((part) => (
-                                    <Box width={toWidth(part.share)} height={barHeight}
-                                         backgroundColor={part.color} />
-                                ))}
-                                <Box flexGrow={1} />
-                                {context.reserveShare > 0 && (
-                                    <Box width={toWidth(context.reserveShare)} height={barHeight}
-                                         backgroundColor="inactive" />
-                                )}
-                            </Box>
-                        )}
+                        <Box width={barWidth} height={barHeight} flexShrink={0} backgroundColor={trackColor}>
+                            {context.parts.map((part) => (
+                                <Box width={toWidth(part.share)} height={barHeight} backgroundColor={part.color} />
+                            ))}
+                            <Box flexGrow={1} />
+                            {context.reserveShare > 0 && (
+                                <Box width={toWidth(context.reserveShare)} height={barHeight}
+                                     backgroundColor="inactive" />
+                            )}
+                        </Box>
                         <Text weight="semibold" tabular>{`${context.percent}%`}</Text>
                     </Box>
                 </Box>
-                <Box width="100%" flexWrap="wrap" justifyContent="center" columnGap={2}>
+                {hasLegend && <Box width="100%" flexWrap="wrap" justifyContent="center" columnGap={2}>
                     {context.parts.map((part) => (
                         <Box gap={1} alignItems="center" flexShrink={0}>
                             <Box width={swatchWidth} height={swatchHeight} flexShrink={0}
@@ -258,7 +253,7 @@ export const register: Register = (on) => {
                             <Text size="caption">{RESERVE_NAME}</Text>
                         </Box>
                     )}
-                </Box>
+                </Box>}
             </Box>
         );
     });

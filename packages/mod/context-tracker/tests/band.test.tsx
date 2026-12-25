@@ -116,6 +116,20 @@ for (const [percent, color] of LEVEL_CASES) {
     });
 }
 
+test("keeps a shorter bar and hides the legend when narrow, on the desktop app and the terminal", async ($, on) => {
+    await startWith($, on, null);
+
+    for (const surface of SURFACES) {
+        let ui = await $.ui.mount({ ...BAND, surface, props: { ...BAND.props, bodyColumns: 50 } });
+        let track = (await ui.findAll({ type: "Box" })).find((box: any) => box.props?.width === 30);
+
+        expect(track).toBeDefined();
+        expect((await ui.find({ type: "Text", text: /^31%$/ }))?.text).toBe("31%");
+        expect(await ui.find({ type: "Text", text: /^Messages$/ })).toBeUndefined();
+        await ui.unmount();
+    }
+});
+
 test("updates the number once the engine measures a turn", async ($, on) => {
     await startWith($, on, null);
     currentUsage = { context: { breakdown: { ...CONTEXT_USAGE.context.breakdown, percentage: 45 } } };

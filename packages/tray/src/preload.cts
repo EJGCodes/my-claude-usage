@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld("mcu", {
     openSettings: () => ipcRenderer.send("mcu:open-settings"),
     copyUsage: () => ipcRenderer.invoke("mcu:copy-usage"),
     setFableShown: (isShown: boolean) => ipcRenderer.send("mcu:set-fable", isShown),
+    setPinned: (isPinned: boolean) => ipcRenderer.send("mcu:set-pinned", isPinned),
     setHeight: (height: number) => ipcRenderer.send("mcu:set-height", height),
     setTheme: (theme: string) => ipcRenderer.send("mcu:set-theme", theme)
 });

@@ -134,6 +134,31 @@ test("wide VS Code shows every bar in full, all orange", async ($, on) => {
     expect(band.fills).toEqual(["claude", "claude", "claude"]);
 });
 
+// Each case: the width, then how many bars the desktop app and the terminal draw (VIEW has three limits)
+const WIDTH_CASES: [number, number][] = [
+    [120, 3],
+    [50, 1],
+    [30, 0]
+];
+
+for (const [columns, barCount] of WIDTH_CASES) {
+    test(`draws ${barCount} bars at ${columns} columns on the desktop app and the terminal`, async ($, on) => {
+        await startWith($, on, JSON.stringify(VIEW));
+
+        for (const surface of SURFACES) {
+            let ui = await $.ui.mount({ ...BAND, surface, props: { ...BAND.props, bodyColumns: columns } });
+            let fills = (await ui.findAll({ type: "Box" })).filter((box: any) => {
+                return /%$/.test(String(box.props?.width ?? "")) && box.props?.backgroundColor != null;
+            });
+
+            expect(fills.length).toBe(barCount);
+            expect(await ui.find({ type: "Text", text: /^Limits:$/ })).toBeDefined();
+            expect((await ui.find({ type: "Text", text: /^5%$/ }))?.text).toBe("5%");
+            await ui.unmount();
+        }
+    });
+}
+
 test("switches to the weekly limit once it reaches the switch level", async ($, on) => {
     expect((await mountVSCode($, on, VIEW, 40)).barred).toBe("Weekly");
 });

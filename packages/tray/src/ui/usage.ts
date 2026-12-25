@@ -14,6 +14,7 @@ type PanelData = {
     limits: PanelLimit[];
     hasFable: boolean;
     isFableShown: boolean;
+    isPinned: boolean;
     lastCheck: string | null;
     isStale: boolean;
     loginHelp: string | null;
@@ -27,6 +28,7 @@ type Bridge = {
     openSettings: () => void;
     copyUsage: () => Promise<boolean>;
     setFableShown: (isShown: boolean) => void;
+    setPinned: (isPinned: boolean) => void;
     setHeight: (height: number) => void;
     setTheme: (theme: string) => void;
 };
@@ -112,7 +114,6 @@ function placeLimits(list: HTMLElement, data: PanelData, shownTitles: string[]):
     }
 
     list.replaceChildren(...items);
-    requestAnimationFrame(() => fitWindow());
 }
 
 function renderLimits(data: PanelData): void {
@@ -132,7 +133,10 @@ function renderLimits(data: PanelData): void {
             leaving[i]!.classList.add("is-leaving");
         }
 
-        leaveTimer = window.setTimeout(() => placeLimits(list, data, shownTitles), LEAVE_TIME);
+        leaveTimer = window.setTimeout(() => {
+            placeLimits(list, data, shownTitles);
+            fitWindow();
+        }, LEAVE_TIME);
     }
     else {
         placeLimits(list, data, shownTitles);
@@ -180,6 +184,29 @@ function renderLastCheck(data: PanelData): void {
     getElement("lastCheck").textContent = text;
     getElement("loginHelp").textContent = data.loginHelp ?? "";
     getElement("loginHelp").hidden = data.loginHelp == null;
+}
+
+// ********** Pinning **********
+
+// The button says what it will do, like the theme button; pressed means pinned
+function renderPin(isPinned: boolean): void {
+    let button: HTMLElement = getElement("pinButton");
+    let label: string = "Pin the panel";
+
+    if (isPinned) {
+        label = "Unpin the panel";
+    }
+
+    button.setAttribute("aria-pressed", String(isPinned));
+    button.setAttribute("aria-label", label);
+    button.title = label;
+}
+
+function togglePin(): void {
+    let isPinned: boolean = getElement("pinButton").getAttribute("aria-pressed") != "true";
+
+    renderPin(isPinned);
+    bridge.setPinned(isPinned);
 }
 
 // ********** Theme **********
@@ -230,6 +257,10 @@ function render(data: PanelData): void {
 
     renderLimits(data);
     renderLastCheck(data);
+    renderPin(data.isPinned);
+
+    // Measured right away, not on the next frame: a panel that's still hidden while it opens may not draw frames
+    fitWindow();
 }
 
 document.addEventListener("keydown", (event) => {
@@ -239,6 +270,7 @@ document.addEventListener("keydown", (event) => {
 });
 
 getElement("closeButton").addEventListener("click", () => bridge.hide());
+getElement("pinButton").addEventListener("click", () => togglePin());
 getElement("settingsButton").addEventListener("click", () => bridge.openSettings());
 getElement("copyButton").addEventListener("click", () => {
     copyUsage();

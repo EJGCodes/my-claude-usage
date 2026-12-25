@@ -6,6 +6,12 @@ export type LevelSlot = {
     isEnabled: boolean;
 };
 
+// Where the usage panel was dragged to, in screen pixels
+export type PanelPosition = {
+    x: number;
+    y: number;
+};
+
 // Settings from section 13 of the plan; usage and context tracking are always on, so they aren't here.
 // Every level is a setting with a default, so nothing the user sees is fixed
 export type Settings = {
@@ -54,6 +60,11 @@ export type Settings = {
     isUpdateCheckEnabled: boolean;
     // A global shortcut for Copy usage, such as "CommandOrControl+Shift+U"; null for none
     copyUsageShortcut: string | null;
+    // A pinned usage panel stays open where it was put, above other windows while isPanelOnTop. Pinning lasts until
+    // the app quits; the panel's position is kept across restarts
+    isPanelPinned: boolean;
+    isPanelOnTop: boolean;
+    panelPosition: PanelPosition | null;
     isLoginRenewalEnabled: boolean;
     dataSource: string;
 };
@@ -116,6 +127,9 @@ export const DEFAULT_SETTINGS: Settings = {
     isStartAtLoginEnabled: true,
     isUpdateCheckEnabled: true,
     copyUsageShortcut: null,
+    isPanelPinned: false,
+    isPanelOnTop: true,
+    panelPosition: null,
     isLoginRenewalEnabled: true,
     dataSource: DataSource.ClaudeCodeFirst
 };
@@ -184,6 +198,14 @@ function getIsValidSlots(value: unknown, defaultSlots: LevelSlot[]): boolean {
     return isValid;
 }
 
+// A stored panel position must be two finite numbers; the panel itself moves back on screen if a display is gone
+function getIsValidPosition(value: unknown): boolean {
+    let position: Partial<PanelPosition> = (value ?? {}) as Partial<PanelPosition>;
+
+    return value === null || (typeof value === "object" && !Array.isArray(value)
+        && Number.isFinite(position.x) && Number.isFinite(position.y));
+}
+
 function getIsValidValue(key: string, value: unknown, defaultValue: unknown): boolean {
     let isSameType: boolean = value !== undefined
         && (typeof value === typeof defaultValue || defaultValue === null || value === null)
@@ -199,6 +221,9 @@ function getIsValidValue(key: string, value: unknown, defaultValue: unknown): bo
     }
     else if (isSameType && key.startsWith("paceLead")) {
         isValid = getIsValidLead(value as number);
+    }
+    else if (key == "panelPosition") {
+        isValid = getIsValidPosition(value);
     }
     else if (key == "copyUsageShortcut") {
         isValid = value === null || (typeof value === "string" && value.length > 0 && value.length <= MAX_SHORTCUT);

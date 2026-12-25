@@ -164,6 +164,13 @@ ul {
     mask-image: url("icons/gear.svg");
 }
 
+.icon-pin {
+    width: 0.875rem;
+    height: 0.875rem;
+
+    mask-image: url("icons/thumbtack.svg");
+}
+
 .icon-close {
     width: 0.875rem;
     height: 0.875rem;

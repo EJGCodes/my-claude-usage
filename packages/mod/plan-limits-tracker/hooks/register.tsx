@@ -16,15 +16,15 @@ const SETTING = "isModEnabled";
 // The first two limits share the row with the label; any more (such as Fable) get a centered row of their own
 const LIMITS_PER_ROW = 2;
 
-// Narrower than this, the bars go and the numbers stay; in VS Code one bar stays down to the second width, and below
-// that every limit is text
+// The same steps on every surface: every bar from the first width, one bar and the other numbers down to the second,
+// and below that every limit as text
 const MIN_BAR_COLUMNS = 70;
-const MIN_VSCODE_BAR_COLUMNS = 40;
+const MIN_ONE_BAR_COLUMNS = 40;
 const BAR_WIDTH = 16;
 
-// Where VS Code is narrow, one limit keeps its bar and the others show their numbers: the 5-hour one, the weekly one
-// once it reaches the app's switch level (as the tray menu does), or Fable while Fable answers, unless the other is
-// fuller
+// Where the panel is narrow, one limit keeps its bar and the others show their numbers: the 5-hour one, the weekly
+// one once it reaches the app's switch level (as the tray menu does), or Fable while Fable answers, unless the other
+// is fuller
 const DEFAULT_WEEKLY_SWITCH_LEVEL = 90;
 
 // Space between the panel's content and its edges
@@ -248,13 +248,25 @@ export const register: Register = (on) => {
         let trackColor: string = "promptBorder";
         let rowLimits: ModLimit[] = view.limits.slice(0, LIMITS_PER_ROW);
         let extraLimits: ModLimit[] = view.limits.slice(LIMITS_PER_ROW);
+        let topSpace: number = 0;
 
-        // VS Code's chat is usually narrow: there one limit keeps its bar and the others show their numbers, beside it
-        // or wrapped underneath, all centered; at its narrowest every limit is text
-        if (e.surface == "vscode" && !hasBars) {
+        // A terminal draws whole cells only
+        if (e.surface == "terminal") {
+            barHeight = 1;
+            trackColor = "userMessageBackground";
+        }
+
+        // Clear of the label VS Code draws above the rows
+        if (e.surface == "vscode") {
+            topSpace = 0.5;
+        }
+
+        // Narrow, one limit keeps its bar and the others show their numbers, beside it or wrapped underneath, all
+        // centered; at the narrowest every limit is text
+        if (!hasBars) {
             let shown: ModLimit | null = chooseShownLimit(view, await read($, MODEL));
             let others: ModLimit[] = view.limits.filter((limit) => limit != shown);
-            let hasOneBar: boolean = e.props.bodyColumns >= MIN_VSCODE_BAR_COLUMNS;
+            let hasOneBar: boolean = e.props.bodyColumns >= MIN_ONE_BAR_COLUMNS;
 
             if (shown == null) {
                 return next(e);
@@ -262,14 +274,14 @@ export const register: Register = (on) => {
 
             return (
                 <Box flexWrap="wrap" justifyContent="center" alignItems="center" columnGap={3} rowGap={0.5}
-                     paddingX={EDGE_SPACE} paddingTop={0.5}>
+                     paddingX={EDGE_SPACE} paddingTop={topSpace}>
                     <Box gap={1} alignItems="center" flexShrink={0}>
                         <Text weight="semibold">Limits:</Text>
                         <Text>{shown.label}</Text>
                         {hasOneBar && (
                             <Box width={BAR_WIDTH} height={barHeight} flexShrink={0} backgroundColor={trackColor}>
                                 <Box width={`${Math.min(shown.percent, 100)}%`} height={barHeight}
-                                     backgroundColor="claude" />
+                                     backgroundColor={getFillColor(shown, e.surface)} />
                             </Box>
                         )}
                         <Text weight="semibold" tabular>{formatPercent(shown)}</Text>
@@ -284,32 +296,18 @@ export const register: Register = (on) => {
             );
         }
 
-        // A terminal draws whole cells only
-        if (e.surface == "terminal") {
-            barHeight = 1;
-            trackColor = "userMessageBackground";
-        }
-
-        // VS Code's bars stay orange, its rows clear of the label VS Code draws above them
+        // VS Code's bars stay orange; elsewhere they warn by color
         let drawLimit: (limit: ModLimit) => JSX.Element = (limit) => (
             <Box gap={1} alignItems="center" flexShrink={0}>
                 <Text>{limit.label}</Text>
-                {hasBars && (
-                    <Box width={BAR_WIDTH} height={barHeight} flexShrink={0} backgroundColor={trackColor}>
-                        <Box width={`${Math.min(limit.percent, 100)}%`} height={barHeight}
-                             backgroundColor={getFillColor(limit, e.surface)} />
-                    </Box>
-                )}
+                <Box width={BAR_WIDTH} height={barHeight} flexShrink={0} backgroundColor={trackColor}>
+                    <Box width={`${Math.min(limit.percent, 100)}%`} height={barHeight}
+                         backgroundColor={getFillColor(limit, e.surface)} />
+                </Box>
                 <Text weight="semibold" tabular>{formatPercent(limit)}</Text>
                 {view!.isFull && limit.resets != null && <Text dimColor>{limit.resets}</Text>}
             </Box>
         );
-        let topSpace: number = 0;
-
-        if (e.surface == "vscode") {
-            topSpace = 0.5;
-        }
-
         // Everything centered: the label and the first limits, any more on a row of their own, then the pace
         return (
             <Box flexDirection="column" alignItems="center" rowGap={1} paddingX={EDGE_SPACE} paddingTop={topSpace}>

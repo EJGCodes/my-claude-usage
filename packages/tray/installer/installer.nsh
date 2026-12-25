@@ -10,6 +10,46 @@
     ${endIf}
 !macroend
 
+; electron-builder declares this only for its own check, which customCheckAppRunning replaces
+Var pid
+
+; Updating, reinstalling, or removing closes the running app on its own instead of asking first: the person already
+; chose to change it. Only if Windows won't let it close (such as when it runs as administrator) does a message ask
+; them to close it. Replaces electron-builder's own check, which asks with an OK and Cancel prompt
+!macro customCheckAppRunning
+    ; Setup's own process, which electron-builder's close step skips
+    System::Call 'kernel32::GetCurrentProcessId() i .r0'
+    StrCpy $pid $0
+    !insertmacro IS_POWERSHELL_AVAILABLE
+    !insertmacro FIND_PROCESS "${APP_EXECUTABLE_FILENAME}" $R0
+
+    ${if} $R0 == 0
+        DetailPrint "$(appClosing)"
+        !insertmacro KILL_PROCESS "${APP_EXECUTABLE_FILENAME}" 0
+        Sleep 300
+        StrCpy $R1 0
+
+        ${do}
+            IntOp $R1 $R1 + 1
+            !insertmacro FIND_PROCESS "${APP_EXECUTABLE_FILENAME}" $R0
+
+            ${if} $R0 != 0
+                ${break}
+            ${endIf}
+
+            ; Still running: give it a moment, then force it
+            Sleep 1000
+            !insertmacro KILL_PROCESS "${APP_EXECUTABLE_FILENAME}" 1
+
+            ${if} $R1 > 3
+                MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(appCannotBeClosed)" /SD IDCANCEL IDRETRY +2
+                Quit
+                StrCpy $R1 0
+            ${endIf}
+        ${loop}
+    ${endIf}
+!macroend
+
 ; Asks what to do when the app is already installed; inserted once NSIS's helpers are loaded
 !macro customHeader
 !ifndef BUILD_UNINSTALLER

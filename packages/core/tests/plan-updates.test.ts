@@ -10,6 +10,7 @@ import { BACKGROUND_NAME, getBackgroundRise, moveBackgroundShare } from "../src/
 import { HistoryStore } from "../src/history-store.ts";
 import { capPercent, getIsEarlyReset } from "../src/limit-window.ts";
 import { findPromotion, KNOWN_PROMOTIONS } from "../src/promotions.ts";
+import { mergeSettings } from "../src/settings.ts";
 import { buildResetAlert, getLimitName } from "../src/toast-rules.ts";
 import type { LimitReading, UsageReading } from "../src/types.ts";
 import { formatCopyText, formatLimitPercent } from "../src/usage-line.ts";
@@ -163,5 +164,15 @@ describe("copy usage", () => {
         assert.match(formatCopyText(limits, now - (55 * 60 * 1000), true, now)!,
                      /^My Claude usage as of 12:25 pm, when it last updated: /);
         assert.equal(formatCopyText([], now, false, now), null);
+    });
+});
+
+describe("pinned panel settings", () => {
+    it("shouldKeepOnlyAPositionWithTwoNumbers", () => {
+        assert.deepEqual(mergeSettings({ panelPosition: { x: 120, y: -40 } }).panelPosition, { x: 120, y: -40 });
+        assert.equal(mergeSettings({ panelPosition: { x: "a", y: 3 } }).panelPosition, null);
+        assert.equal(mergeSettings({ panelPosition: 5 }).panelPosition, null);
+        assert.equal(mergeSettings({}).isPanelPinned, false);
+        assert.equal(mergeSettings({}).isPanelOnTop, true);
     });
 });

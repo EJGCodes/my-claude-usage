@@ -4,7 +4,16 @@ import { BrowserWindow, ipcMain, screen, systemPreferences } from "electron";
 import type { Rectangle } from "electron";
 
 import { formatResetPhrase } from "@mcu/core";
-import type { ChatUsage, LimitReading, LimitUsage, LimitView, Settings, UsageCore, UsageView } from "@mcu/core";
+import type {
+    ChatUsage,
+    LimitReading,
+    LimitUsage,
+    LimitView,
+    PanelPosition,
+    Settings,
+    UsageCore,
+    UsageView
+} from "@mcu/core";
 
 import { applySettingChanges } from "./app-settings.ts";
 import { getHasFableLimit } from "./limit-choice.ts";
@@ -21,6 +30,10 @@ const EDGE_GAP = 8;
 const FADE_DURATION = 180;
 const FADE_STEP = 15;
 
+// The panel waits, hidden, for the page to report its height before fading in; this long at most, in case it never
+// does
+const SIZE_WAIT = 500;
+
 export type PanelLimit = {
     title: string;
     percent: number;
@@ -34,6 +47,7 @@ export type PanelData = {
     // Whether the plan has a Fable limit at all, shown or not, and whether it's shown
     hasFable: boolean;
     isFableShown: boolean;
+    isPinned: boolean;
     lastCheck: string | null;
     isStale: boolean;
     loginHelp: string | null;
@@ -86,8 +100,8 @@ export class UsageWindow {
     private preloadPath: string;
     private pagePath: string;
 
-    // Where the user dragged the panel; it reopens there until the app restarts
-    private userPosition: { x: number; y: number } | null = null;
+    // Where the user dragged the panel; it reopens there, after restarts too
+    private userPosition: PanelPosition | null = null;
     private isUserMoving: boolean = false;
 
     // onCopyUsage copies; the panel says "Copied!" itself
@@ -95,6 +109,7 @@ export class UsageWindow {
         this.core = core;
         this.preloadPath = path.join(appDir, "dist", "preload.cjs");
         this.pagePath = path.join(appDir, "ui", "usage.html");
+        this.userPosition = core.getSettings().panelPosition;
 
         ipcMain.on("mcu:hide", () => this.hide());
         ipcMain.on("mcu:set-height", (_event, height: unknown) => this.setHeight(height));
@@ -118,6 +133,37 @@ export class UsageWindow {
                 applySettingChanges(this.core, { isFableShown: isShown });
             }
         });
+        ipcMain.on("mcu:set-pinned", (event, isPinned: unknown) => {
+            let isFromPanel: boolean = this.window != null && !this.window.isDestroyed()
+                && event.sender == this.window.webContents;
+
+            if (isFromPanel && typeof isPinned === "boolean") {
+                this.setPinned(isPinned);
+            }
+        });
+    }
+
+    // ********** Pinning **********
+
+    // A pinned panel stays where it is, so that spot is kept as its place even if it was never dragged
+    private setPinned(isPinned: boolean): void {
+        let changes: Partial<Settings> = { isPanelPinned: isPinned };
+
+        if (isPinned && this.window != null && !this.window.isDestroyed()) {
+            let position: number[] = this.window.getPosition();
+
+            this.userPosition = { x: position[0]!, y: position[1]! };
+            changes.panelPosition = this.userPosition;
+        }
+
+        applySettingChanges(this.core, changes);
+    }
+
+    // Above other windows unless it's pinned with that option off
+    private applyLayer(window: BrowserWindow): void {
+        let settings: Settings = this.core.getSettings();
+
+        window.setAlwaysOnTop(!settings.isPanelPinned || settings.isPanelOnTop);
     }
 
     // ********** Data **********
@@ -146,6 +192,7 @@ export class UsageWindow {
             limits: limits,
             hasFable: hasFable,
             isFableShown: settings.isFableShown,
+            isPinned: settings.isPanelPinned,
             lastCheck: lastCheck,
             isStale: view.isStale,
             loginHelp: describeLoginHelp(view.staleReason, this.core.getLoginRenewalStatus()),
@@ -155,6 +202,7 @@ export class UsageWindow {
 
     public sendData(): void {
         if (this.window != null && !this.window.isDestroyed()) {
+            this.applyLayer(this.window);
             this.window.setBackgroundColor(getThemeBackground(this.core.getSettings().theme));
             this.window.webContents.send("mcu:panel", this.buildData());
         }
@@ -192,7 +240,12 @@ export class UsageWindow {
             }
         });
 
-        window.on("blur", () => this.hide());
+        // A pinned panel stays open when the user clicks elsewhere
+        window.on("blur", () => {
+            if (!this.core.getSettings().isPanelPinned) {
+                this.hide();
+            }
+        });
 
         // will-move comes only from the user dragging, not from the app placing the panel
         window.on("will-move", () => {
@@ -201,8 +254,10 @@ export class UsageWindow {
         window.on("moved", () => {
             if (this.isUserMoving) {
                 let position: number[] = window.getPosition();
+
                 this.userPosition = { x: position[0]!, y: position[1]! };
                 this.isUserMoving = false;
+                applySettingChanges(this.core, { panelPosition: this.userPosition });
             }
         });
         window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -229,7 +284,7 @@ export class UsageWindow {
     }
 
     // Back where the user left it, kept inside the screen in case the displays changed
-    private placeAtUserPosition(position: { x: number; y: number }): void {
+    private placeAtUserPosition(position: PanelPosition): void {
         let window: BrowserWindow = this.window!;
         let size: number[] = window.getSize();
         let area: Rectangle = screen.getDisplayNearestPoint(position).workArea;
@@ -240,6 +295,11 @@ export class UsageWindow {
     }
 
     private resizeTimer: NodeJS.Timeout | null = null;
+    private sizeWaitTimer: NodeJS.Timeout | null = null;
+
+    // True from a click that opens the panel until its fade-in ends; heights then apply at once, never eased, so the
+    // panel never resizes while it fades
+    private isOpening: boolean = false;
 
     // Next to the tray the bottom edge stays put; once dragged, the top edge does
     private applyHeight(window: BrowserWindow, height: number): void {
@@ -261,7 +321,7 @@ export class UsageWindow {
             let from: number = window.getBounds().height;
             let to: number = Math.ceil(height);
             let start: number = Date.now();
-            let isEased: boolean = window.isVisible() && !this.isClosing
+            let isEased: boolean = window.isVisible() && !this.isClosing && !this.isOpening
                 && !systemPreferences.getAnimationSettings().prefersReducedMotion;
 
             if (this.resizeTimer != null) {
@@ -287,6 +347,8 @@ export class UsageWindow {
             else {
                 this.applyHeight(window, to);
             }
+
+            this.tryFinishOpening();
         }
     }
 
@@ -351,11 +413,35 @@ export class UsageWindow {
                 this.placeNear(trayBounds);
             }
 
-            this.sendData();
+            // Sized first, while still hidden, then the same fade as closing in reverse
+            this.isOpening = true;
             window.setOpacity(0);
-            window.show();
-            window.focus();
-            this.fade(window, 0, 1, () => {});
+            this.sendData();
+
+            if (this.sizeWaitTimer != null) {
+                clearTimeout(this.sizeWaitTimer);
+            }
+
+            this.sizeWaitTimer = setTimeout(() => this.tryFinishOpening(), SIZE_WAIT);
+        }
+    }
+
+    // Shows the hidden panel once it has its height (or the wait ran out) and fades it in
+    private tryFinishOpening(): void {
+        let window: BrowserWindow | null = this.window;
+        let isWaiting: boolean = this.isOpening && window != null && !window.isDestroyed() && !window.isVisible();
+
+        if (this.sizeWaitTimer != null) {
+            clearTimeout(this.sizeWaitTimer);
+            this.sizeWaitTimer = null;
+        }
+
+        if (isWaiting) {
+            window!.show();
+            window!.focus();
+            this.fade(window!, 0, 1, () => {
+                this.isOpening = false;
+            });
         }
     }
 
@@ -366,6 +452,7 @@ export class UsageWindow {
             let window: BrowserWindow = this.window!;
 
             this.isClosing = true;
+            this.isOpening = false;
             this.fade(window, window.getOpacity(), 0, () => {
                 window.hide();
                 this.isClosing = false;

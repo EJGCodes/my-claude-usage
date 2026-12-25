@@ -6,6 +6,7 @@ import { getDefaultDataDir, LocalAPI, readClaudeCodeLogin, UsageCore } from "@mc
 import type { ClaudeCodeLogin, Settings } from "@mcu/core";
 
 import { APP_ID } from "./app-identity.ts";
+import { applySettingChanges } from "./app-settings.ts";
 import { CopyUsage } from "./copy-usage.ts";
 import { findAncestors } from "./focus-check.ts";
 import { removeIntegrations } from "./remove-integrations.ts";
@@ -81,6 +82,12 @@ async function startApp(): Promise<void> {
             settingsWindow.sendData();
         });
         core.subscribeAlerts((alert) => notifier.tryShow(alert, core.getSettings()));
+
+        // Pinning lasts until the app quits, so every start, updates included, begins with the panel unpinned
+        if (core.getSettings().isPanelPinned) {
+            applySettingChanges(core, { isPanelPinned: false });
+        }
+
         menu.refresh();
         applyLoginItem(core.getSettings());
 

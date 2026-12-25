@@ -1,21 +1,26 @@
 /* ********** Panel ********** */
 
+/* The whole panel is the handle for dragging it around; buttons and the switch still click */
 body {
     padding: var(--space-4);
     border: 1px solid var(--border);
 
     user-select: none;
+    -webkit-app-region: drag;
 }
 
-/* The header is the handle for dragging the panel around; its buttons still click */
+button,
+input,
+label {
+    -webkit-app-region: no-drag;
+}
+
 .panel-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
 
     margin-bottom: var(--space-3);
-
-    -webkit-app-region: drag;
 }
 
 .header-actions {
@@ -23,8 +28,13 @@ body {
     gap: var(--space-1);
 }
 
-.panel-header .icon-button {
-    -webkit-app-region: no-drag;
+/* A pinned panel's pin is in the accent color, so its state shows at a glance */
+.pin-button[aria-pressed="true"] {
+    color: var(--fill);
+}
+
+.pin-button[aria-pressed="true"]:hover {
+    color: var(--fill);
 }
 
 .panel-title {
