@@ -44,6 +44,19 @@ body {
     list-style: none;
 }
 
+/* Showing or hiding a limit, such as Fable, fades it rather than cutting; LEAVE_TIME in usage.ts matches */
+.limit-item {
+    transition-property: opacity, transform;
+    transition-duration: 180ms;
+    transition-timing-function: ease-out;
+}
+
+.limit-item.is-entering,
+.limit-item.is-leaving {
+    opacity: 0;
+    transform: translateY(-0.25rem);
+}
+
 .limit-title {
     margin-bottom: var(--space-2);
 
@@ -91,6 +104,112 @@ body {
     border-radius: var(--radius-medium);
 }
 
+/* ********** Copy Usage ********** */
+
+/* Its own section between the limits and the footer, set off by a line like the footer's, with the same space above
+   its row as below */
+.copy-area {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+
+    margin-top: var(--space-4);
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--border);
+}
+
+.copy-area + .panel-footer {
+    margin-top: var(--space-3);
+}
+
+.text-button {
+    height: 2.25rem;
+    padding: 0 var(--space-4);
+    border: 1px solid var(--border);
+
+    font-family: inherit;
+    font-size: 0.875rem;
+    color: var(--text);
+
+    background: var(--background);
+    border-radius: var(--radius-medium);
+    cursor: pointer;
+
+    transition-property: background-color, border-color;
+    transition-duration: 150ms;
+}
+
+.text-button:hover {
+    background: var(--hover);
+}
+
+.text-button:active {
+    background: var(--pressed);
+}
+
+.text-button:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+}
+
+/* Wide enough for "Copy usage info" and "Copied!" alike, so the button doesn't change size */
+.copy-button {
+    min-width: 9rem;
+}
+
+/* The Fable switch: the same setting as "Fable in lines" in the tray menu and Settings */
+.switch-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+
+    cursor: pointer;
+}
+
+.switch {
+    position: relative;
+
+    width: 2.25rem;
+    height: 1.25rem;
+    margin: 0;
+
+    background: var(--track);
+    border-radius: 999px;
+    cursor: pointer;
+    appearance: none;
+
+    transition: background-color 150ms ease-out;
+}
+
+.switch::before {
+    position: absolute;
+    top: 0.125rem;
+    left: 0.125rem;
+
+    width: 1rem;
+    height: 1rem;
+
+    background: #ffffff;
+    border-radius: 50%;
+    content: "";
+
+    transition: transform 150ms ease-out;
+}
+
+.switch:checked {
+    background: var(--fill);
+}
+
+.switch:checked::before {
+    transform: translateX(1rem);
+}
+
+.switch:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+}
+
 /* ********** Footer ********** */
 
 .panel-footer {
@@ -105,7 +224,11 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .limit-fill {
+    .limit-item,
+    .limit-fill,
+    .text-button,
+    .switch,
+    .switch::before {
         transition: none;
     }
 }

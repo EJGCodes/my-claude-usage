@@ -108,9 +108,10 @@ function getGrowth(snapshots: SplitSnapshot[], startIndex: number, key: string):
     return growth;
 }
 
-// Null until the weekly limit has risen enough during this window to tell the apps apart. Snapshots are oldest first
+// Null until the weekly limit has risen enough during this window to tell the apps apart. Snapshots are oldest first.
+// Background work in the window raised only the weekly limit, so its points come off the chats growth first
 export function estimateSessionSplit(session: LimitReading, surfaces: SurfaceShare[] | null,
-                                     snapshots: SplitSnapshot[]): UsageSplit | null {
+                                     snapshots: SplitSnapshot[], backgroundPoints: number): UsageSplit | null {
     let split: UsageSplit | null = null;
     let startIndex: number = -1;
 
@@ -120,7 +121,13 @@ export function estimateSessionSplit(session: LimitReading, surfaces: SurfaceSha
 
     if (startIndex >= 0) {
         let growths: AppShare[] = surfaces!.map((surface) => {
-            return { name: surface.displayName, percent: getGrowth(snapshots, startIndex, surface.key) };
+            let growth: number = getGrowth(snapshots, startIndex, surface.key);
+
+            if (surface.displayName.toLowerCase().includes("chat")) {
+                growth = Math.max(growth - backgroundPoints, 0);
+            }
+
+            return { name: surface.displayName, percent: growth };
         });
         let total: number = growths.reduce((sum, growth) => sum + growth.percent, 0);
 

@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { capPercent } from "./limit-window.ts";
 import { LimitKind, UsageSource } from "./types.ts";
 import type { LimitReading, UsageReading } from "./types.ts";
 import { getLimitKey, getLimitLabel } from "./usage-schema.ts";
@@ -100,9 +101,11 @@ export function mergeStatusLine(latest: UsageReading | null, pushed: StatusLineL
         let push: StatusLineLimit = pushed[i]!;
         let key: string = getLimitKey(push.kind, null);
         let existing: LimitReading | undefined = reading.limits.find((limit) => limit.key == key);
+        let capped: { percent: number; isWrappingUp: boolean } = capPercent(push.percent);
 
         if (existing != null) {
-            existing.percent = mergePercent(existing.percent, push.percent);
+            existing.percent = mergePercent(existing.percent, capped.percent);
+            existing.isWrappingUp = capped.isWrappingUp;
             existing.resetsAt = push.resetsAt ?? existing.resetsAt;
         }
         else if (latest == null) {
@@ -110,11 +113,12 @@ export function mergeStatusLine(latest: UsageReading | null, pushed: StatusLineL
                 key: key,
                 kind: push.kind,
                 group: null,
-                label: getLimitLabel(push.kind, null),
-                percent: push.percent,
+                label: getLimitLabel(push.kind, null, null),
+                percent: capped.percent,
                 resetsAt: push.resetsAt,
                 scopeModel: null,
-                isActive: false
+                isActive: false,
+                isWrappingUp: capped.isWrappingUp
             });
         }
     }

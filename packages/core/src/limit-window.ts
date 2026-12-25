@@ -5,14 +5,44 @@ import type { LimitReading } from "./types.ts";
 const RESET_TOLERANCE = 5 * 60 * 1000;
 const RESET_DROP = 10;
 
-// A new window means the reset time moved. Without a reset time on both readings, only a drop of 10 points or more
-// counts: smaller dips come from the status line rounding up (62%) next to the endpoint's decimals (61.8%)
+// A free "limit reset" can drop a limit that was barely used, so a fall to almost nothing also counts; the floor keeps
+// the status line's rounding (1% next to 0.6%) from looking like one
+const EMPTY_LEVEL = 0.5;
+const EMPTY_DROP_FLOOR = 2;
+
+// Claude Code may finish a response after a limit is hit, so a reading can pass 100%
+const FULL = 100;
+
+// A drop big enough to be a reset rather than rounding
+export function getIsResetDrop(previousPercent: number, nextPercent: number): boolean {
+    let isLargeDrop: boolean = (previousPercent - nextPercent) >= RESET_DROP;
+    let isEmptied: boolean = previousPercent >= EMPTY_DROP_FLOOR && nextPercent < EMPTY_LEVEL;
+
+    return isLargeDrop || isEmptied;
+}
+
+// A reset before the limit's reset time, such as a free "limit reset": never a negative jump, and it starts the
+// limit's levels over like any reset
+export function getIsEarlyReset(previous: LimitReading, next: LimitReading, now: number): boolean {
+    let isBeforeReset: boolean = previous.resetsAt == null || now < (previous.resetsAt - RESET_TOLERANCE);
+
+    return previous.key == next.key && isBeforeReset && getIsResetDrop(previous.percent, next.percent);
+}
+
+// Anything over 100% shows as 100%, marked as wrapping up, so it never counts as a jump
+export function capPercent(percent: number): { percent: number; isWrappingUp: boolean } {
+    return { percent: Math.min(percent, FULL), isWrappingUp: percent > FULL };
+}
+
+// A new window means the reset time moved, or a drop of 10 points or more (or to almost nothing) when it didn't, as a
+// free "limit reset" does. Smaller dips come from the status line rounding up (62%) next to the endpoint's decimals
 export function getIsNewWindow(previousPercent: number, previousResetsAt: number | null, nextPercent: number,
                                nextResetsAt: number | null): boolean {
-    let isNew: boolean = (previousPercent - nextPercent) >= RESET_DROP;
+    let isNew: boolean = getIsResetDrop(previousPercent, nextPercent);
 
-    if (previousResetsAt != null && nextResetsAt != null) {
-        isNew = Math.abs(nextResetsAt - previousResetsAt) > RESET_TOLERANCE;
+    if (previousResetsAt != null && nextResetsAt != null
+        && Math.abs(nextResetsAt - previousResetsAt) > RESET_TOLERANCE) {
+        isNew = true;
     }
 
     return isNew;

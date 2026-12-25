@@ -177,6 +177,10 @@ export class TrayMenu {
     private formatDetails(limit: LimitView): string {
         let details: string = `${Math.round(limit.percent)}% used`;
 
+        if (limit.isWrappingUp) {
+            details = `${Math.round(limit.percent)}% used (wrapping up)`;
+        }
+
         if (limit.resetsAt != null) {
             details = `${details}, resets ${this.formatWhen(Date.parse(limit.resetsAt))}`;
         }

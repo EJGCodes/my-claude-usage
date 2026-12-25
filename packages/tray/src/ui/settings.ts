@@ -24,6 +24,7 @@ type FileChanges = {
 type SettingsBridge = {
     get: () => Promise<SettingsData | null>;
     update: (changes: Settings) => Promise<Settings | null>;
+    setShortcut: (accelerator: string | null) => Promise<boolean>;
     clearHistory: () => Promise<boolean>;
     runSetup: () => Promise<void>;
     getFileChanges: () => Promise<FileChanges | null>;
@@ -253,7 +254,94 @@ function fill(data: SettingsData): void {
     fillQuietHours();
     showSavedTheme(String(current.theme ?? "light"));
     fillHistoryRepair();
+    fillShortcut();
     getElement("versionText").textContent = `Version: My Claude Usage ${data.version}`;
+}
+
+// ********** Copy Usage Shortcut **********
+
+// Electron's names for keys a shortcut can end with: letters, digits, and F keys
+function getShortcutKey(event: KeyboardEvent): string | null {
+    let key: string | null = null;
+
+    if (/^Key[A-Z]$/.test(event.code)) {
+        key = event.code.slice(3);
+    }
+    else if (/^Digit[0-9]$/.test(event.code)) {
+        key = event.code.slice(5);
+    }
+    else if (/^F([1-9]|1[0-9]|2[0-4])$/.test(event.code)) {
+        key = event.code;
+    }
+
+    return key;
+}
+
+// "Ctrl+Shift+U" from a key press; null until it has Ctrl or Alt and a key, since Shift alone would take a letter
+function readShortcut(event: KeyboardEvent): string | null {
+    let parts: string[] = [];
+    let key: string | null = getShortcutKey(event);
+    let shortcut: string | null = null;
+
+    if (event.ctrlKey) {
+        parts.push("Ctrl");
+    }
+
+    if (event.altKey) {
+        parts.push("Alt");
+    }
+
+    if (event.shiftKey) {
+        parts.push("Shift");
+    }
+
+    if (key != null && (event.ctrlKey || event.altKey)) {
+        shortcut = [...parts, key].join("+");
+    }
+
+    return shortcut;
+}
+
+function showShortcutError(text: string | null): void {
+    let error: HTMLElement = getElement("copyShortcutError");
+    let input: HTMLInputElement = getElement<HTMLInputElement>("copyShortcut");
+
+    error.textContent = text ?? "";
+    error.hidden = text == null;
+    input.setAttribute("aria-invalid", String(text != null));
+}
+
+function fillShortcut(): void {
+    let shortcut: unknown = current.copyUsageShortcut;
+    let hasShortcut: boolean = typeof shortcut === "string";
+
+    getElement<HTMLInputElement>("copyShortcut").value = String(shortcut ?? "");
+    getElement<HTMLButtonElement>("clearShortcut").disabled = !hasShortcut;
+}
+
+async function saveShortcut(shortcut: string | null): Promise<void> {
+    if (await bridge.setShortcut(shortcut)) {
+        current = { ...current, copyUsageShortcut: shortcut };
+        showShortcutError(null);
+    }
+    else {
+        showShortcutError("Another app already uses that shortcut. Try a different one.");
+    }
+
+    fillShortcut();
+}
+
+function onShortcutKey(event: KeyboardEvent): void {
+    let shortcut: string | null = readShortcut(event);
+
+    // Tab still moves on; every other key is read as part of the shortcut
+    if (event.key != "Tab") {
+        event.preventDefault();
+    }
+
+    if (shortcut != null) {
+        saveShortcut(shortcut);
+    }
 }
 
 // Says when a damaged history file was last repaired, until the history is cleared
@@ -450,6 +538,10 @@ function attachListeners(): void {
     });
     getElement("clearHistory").addEventListener("click", () => onClearHistory());
     getElement("runSetup").addEventListener("click", () => bridge.runSetup());
+    getElement<HTMLInputElement>("copyShortcut").addEventListener("keydown", (event) => onShortcutKey(event));
+    getElement("clearShortcut").addEventListener("click", () => {
+        saveShortcut(null);
+    });
     getElement("themeToggle").addEventListener("click", () => toggleTheme());
 }
 

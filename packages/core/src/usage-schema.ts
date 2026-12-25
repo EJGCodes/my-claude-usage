@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { capPercent } from "./limit-window.ts";
 import { LimitKind } from "./types.ts";
 import type { Credits, LimitReading, SurfaceShare, UsageReading, UsageSourceValue } from "./types.ts";
 
@@ -85,11 +86,31 @@ export function getLimitKey(kind: string, scopeModel: string | null): string {
     return key;
 }
 
-// The session limit shows as "5-hour"; on an unverified Ultra plan it's the temporary limit, shown the same way
-export function getLimitLabel(kind: string, scopeModel: string | null): string {
-    let label: string = kind;
+// Some Team plans share daily and weekly limits across the team; the endpoint's names for them aren't known yet, so
+// any kind or group that mentions the team and a day or week counts
+function getTeamLabel(kind: string, group: string | null): string | null {
+    let name: string = `${kind} ${group ?? ""}`.toLowerCase();
+    let label: string | null = null;
 
-    if (scopeModel != null) {
+    if (name.includes("team") && (name.includes("day") || name.includes("daily"))) {
+        label = "Team daily";
+    }
+    else if (name.includes("team") && name.includes("week")) {
+        label = "Team weekly";
+    }
+
+    return label;
+}
+
+// The session limit shows as "5-hour"; on an unverified Ultra plan it's the temporary limit, shown the same way
+export function getLimitLabel(kind: string, scopeModel: string | null, group: string | null): string {
+    let label: string = kind;
+    let teamLabel: string | null = getTeamLabel(kind, group);
+
+    if (teamLabel != null) {
+        label = teamLabel;
+    }
+    else if (scopeModel != null) {
         label = scopeModel;
     }
     else if (kind == LimitKind.Session) {
@@ -110,15 +131,18 @@ function convertLimit(limit: OAuthLimit): LimitReading {
         percent = limit.percent_precise;
     }
 
+    let capped: { percent: number; isWrappingUp: boolean } = capPercent(percent);
+
     return {
         key: getLimitKey(limit.kind, scopeModel),
         kind: limit.kind,
         group: limit.group ?? null,
-        label: getLimitLabel(limit.kind, scopeModel),
-        percent: percent,
+        label: getLimitLabel(limit.kind, scopeModel, limit.group ?? null),
+        percent: capped.percent,
         resetsAt: parseTime(limit.resets_at),
         scopeModel: scopeModel,
-        isActive: limit.is_active === true
+        isActive: limit.is_active === true,
+        isWrappingUp: capped.isWrappingUp
     };
 }
 

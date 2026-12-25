@@ -52,12 +52,17 @@ export type Settings = {
     isCreditsLineEnabled: boolean | null;
     isStartAtLoginEnabled: boolean;
     isUpdateCheckEnabled: boolean;
+    // A global shortcut for Copy usage, such as "CommandOrControl+Shift+U"; null for none
+    copyUsageShortcut: string | null;
     isLoginRenewalEnabled: boolean;
     dataSource: string;
 };
 
 const MIN_LEAD = 60 * 1000;
 const MAX_LEAD = 7 * 24 * 60 * 60 * 1000;
+
+// Long enough for any key combination Electron accepts
+const MAX_SHORTCUT = 60;
 
 export const DataSource = {
     ClaudeCodeFirst: "claudeCodeFirst",
@@ -110,6 +115,7 @@ export const DEFAULT_SETTINGS: Settings = {
     isCreditsLineEnabled: null,
     isStartAtLoginEnabled: true,
     isUpdateCheckEnabled: true,
+    copyUsageShortcut: null,
     isLoginRenewalEnabled: true,
     dataSource: DataSource.ClaudeCodeFirst
 };
@@ -193,6 +199,9 @@ function getIsValidValue(key: string, value: unknown, defaultValue: unknown): bo
     }
     else if (isSameType && key.startsWith("paceLead")) {
         isValid = getIsValidLead(value as number);
+    }
+    else if (key == "copyUsageShortcut") {
+        isValid = value === null || (typeof value === "string" && value.length > 0 && value.length <= MAX_SHORTCUT);
     }
 
     return isValid;

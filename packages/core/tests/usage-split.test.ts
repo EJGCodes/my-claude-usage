@@ -54,7 +54,7 @@ describe("usage split", () => {
             makeSnapshot(WINDOW_START - (4 * HOUR), 30, 10, 90, WEEK_END),
             makeSnapshot(WINDOW_START - (HOUR / 6), 50, 20, 80, WEEK_END),
             makeSnapshot(WINDOW_START + (3 * HOUR), 58, (16 / 58) * 100, (42 / 58) * 100, WEEK_END)
-        ]);
+        ], 0);
 
         assert.equal(getPercent(split, "Claude Code"), 30);
         assert.equal(getPercent(split, "Chats"), 10);
@@ -66,7 +66,7 @@ describe("usage split", () => {
             makeSnapshot(WINDOW_START, 90, 50, 50, WINDOW_START + HOUR),
             makeSnapshot(WINDOW_START + (HOUR / 2), 93, (48 / 93) * 100, (45 / 93) * 100, WINDOW_START + HOUR),
             makeSnapshot(WINDOW_START + (2 * HOUR), 3, 0, 100, WEEK_END)
-        ]);
+        ], 0);
 
         assert.equal(getPercent(split, "Claude Code"), 20);
         assert.equal(getPercent(split, "Chats"), 20);
@@ -76,7 +76,17 @@ describe("usage split", () => {
         assert.equal(estimateSessionSplit(SESSION, SURFACES, [
             makeSnapshot(WINDOW_START, 50, 20, 80, WEEK_END),
             makeSnapshot(WINDOW_START + HOUR, 51, 21, 79, WEEK_END)
-        ]), null);
-        assert.equal(estimateSessionSplit(SESSION, SURFACES, []), null);
+        ], 0), null);
+        assert.equal(estimateSessionSplit(SESSION, SURFACES, [], 0), null);
+    });
+
+    it("shouldTakeBackgroundWorkOffTheChatsGrowth", () => {
+        // Chats grew 2 points, all of it background work, so the session is all Claude Code
+        let split: UsageSplit | null = estimateSessionSplit(SESSION, SURFACES, [
+            makeSnapshot(WINDOW_START - (HOUR / 6), 50, 20, 80, WEEK_END),
+            makeSnapshot(WINDOW_START + (3 * HOUR), 58, (16 / 58) * 100, (42 / 58) * 100, WEEK_END)
+        ], 2);
+
+        assert.equal(formatSplit(split!), "Nearly all from Claude Code");
     });
 });

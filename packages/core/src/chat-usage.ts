@@ -22,6 +22,8 @@ export type LimitUsage = {
     resets: string | null;
     runsOut: string | null;
     usedBy?: string;
+    // Only when true, so the routine reply stays small
+    isWrappingUp?: boolean;
 };
 
 export type TaskRise = {
@@ -87,6 +89,10 @@ function toLimitUsage(limit: LimitReading, forecast: Forecast | undefined, split
 
     if (split != null) {
         usage.usedBy = formatSplit(split);
+    }
+
+    if (limit.isWrappingUp === true) {
+        usage.isWrappingUp = true;
     }
 
     return usage;

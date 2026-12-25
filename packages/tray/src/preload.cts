@@ -8,6 +8,8 @@ contextBridge.exposeInMainWorld("mcu", {
     ready: () => ipcRenderer.send("mcu:ready"),
     hide: () => ipcRenderer.send("mcu:hide"),
     openSettings: () => ipcRenderer.send("mcu:open-settings"),
+    copyUsage: () => ipcRenderer.invoke("mcu:copy-usage"),
+    setFableShown: (isShown: boolean) => ipcRenderer.send("mcu:set-fable", isShown),
     setHeight: (height: number) => ipcRenderer.send("mcu:set-height", height),
     setTheme: (theme: string) => ipcRenderer.send("mcu:set-theme", theme)
 });
@@ -26,6 +28,7 @@ contextBridge.exposeInMainWorld("mcuSetup", {
 contextBridge.exposeInMainWorld("mcuSettings", {
     get: () => ipcRenderer.invoke("mcu:settings:get"),
     update: (changes: Record<string, unknown>) => ipcRenderer.invoke("mcu:settings:update", changes),
+    setShortcut: (accelerator: string | null) => ipcRenderer.invoke("mcu:settings:shortcut", accelerator),
     clearHistory: () => ipcRenderer.invoke("mcu:history:clear"),
     runSetup: () => ipcRenderer.invoke("mcu:settings:run-setup"),
     getFileChanges: () => ipcRenderer.invoke("mcu:settings:file-changes"),

@@ -6,6 +6,7 @@ import { getDefaultDataDir, LocalAPI, readClaudeCodeLogin, UsageCore } from "@mc
 import type { ClaudeCodeLogin, Settings } from "@mcu/core";
 
 import { APP_ID } from "./app-identity.ts";
+import { CopyUsage } from "./copy-usage.ts";
 import { findAncestors } from "./focus-check.ts";
 import { removeIntegrations } from "./remove-integrations.ts";
 import { renewClaudeCodeLogin } from "./login-renewer.ts";
@@ -63,7 +64,9 @@ async function startApp(): Promise<void> {
     if (await api.start()) {
         let setupWindow: SetupWindow = new SetupWindow(core, webSignIn, APP_DIR);
         let settingsWindow: SettingsWindow = new SettingsWindow(core, APP_DIR, () => setupWindow.show());
-        let usageWindow: UsageWindow = new UsageWindow(core, APP_DIR, () => settingsWindow.show());
+        let copyUsage: CopyUsage = new CopyUsage(core);
+        let usageWindow: UsageWindow = new UsageWindow(core, APP_DIR, () => settingsWindow.show(),
+                                                       () => copyUsage.tryCopy());
         let updateCheck: UpdateCheck = new UpdateCheck(core, () => menu.refresh());
         let menu: TrayMenu = new TrayMenu(core, webSignIn, getTrayIconPath(), {
             onLeftClick: (bounds) => usageWindow.toggle(bounds),
@@ -80,6 +83,10 @@ async function startApp(): Promise<void> {
         core.subscribeAlerts((alert) => notifier.tryShow(alert, core.getSettings()));
         menu.refresh();
         applyLoginItem(core.getSettings());
+
+        // A shortcut another app took since it was saved is left off; Settings says so when it's set again
+        copyUsage.trySetShortcut(core.getSettings().copyUsageShortcut);
+        settingsWindow.setShortcutSetter((accelerator) => copyUsage.trySetShortcut(accelerator));
 
         await core.start();
         menu.refresh();

@@ -332,6 +332,24 @@
                 </div>
 
                 <div class="subsection">
+                    <h3 class="subsection-title">Copy usage</h3>
+                    <div class="option option-plain">
+                        <label class="row-label group-label" for="copyShortcut">Keyboard shortcut</label>
+                        <div class="shortcut-row">
+                            <input id="copyShortcut" class="text-input shortcut-input" type="text"
+                                   readonly="readonly" placeholder="Click here, then press keys"
+                                   aria-describedby="copyShortcutError copyShortcutHint" />
+                            <button id="clearShortcut" class="text-button shortcut-button" type="button">Turn
+                                off</button>
+                        </div>
+                        <p id="copyShortcutError" class="field-error" hidden="hidden"></p>
+                        <p id="copyShortcutHint" class="row-hint">Copies your usage from anywhere, ready to paste
+                            into a Claude chat. Off until you set one. Use Ctrl or Alt, and Shift if you like, with a
+                            letter, number, or F key.</p>
+                    </div>
+                </div>
+
+                <div class="subsection">
                     <h3 class="subsection-title">Updates</h3>
                     <div class="option">
                         <label class="check-row">

@@ -6,6 +6,8 @@ export type ModLimit = {
     percent: number;
     tone: string;
     resets: string | null;
+    // Absent from older versions of the app
+    isWrappingUp?: boolean;
 };
 
 export type ModView = {

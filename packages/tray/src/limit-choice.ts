@@ -6,8 +6,14 @@ function findLimit(limits: LimitView[], isMatch: (limit: LimitView) => boolean):
     return limits.find(isMatch) ?? null;
 }
 
-export function getIsFable(limit: LimitView): boolean {
+export function getIsFable(limit: { kind: string; label: string }): boolean {
     return limit.kind == "weekly_scoped" && limit.label.toLowerCase() == "fable";
+}
+
+// Whether the plan has Fable access right now: the usage service lists a Fable limit only for plans that have one,
+// including plans that get Fable for a while through a promotion, so this follows the service, never the plan name
+export function getHasFableLimit(limits: { kind: string; label: string }[]): boolean {
+    return limits.some((limit) => getIsFable(limit));
 }
 
 // With a 5-hour limit: the 5-hour limit, or the weekly one once it reaches the switch level (90% by default).

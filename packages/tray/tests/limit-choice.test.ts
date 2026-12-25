@@ -3,10 +3,18 @@ import { describe, it } from "node:test";
 
 import type { LimitView } from "@mcu/core";
 
-import { chooseAutomaticLimit } from "../src/limit-choice.ts";
+import { chooseAutomaticLimit, getHasFableLimit } from "../src/limit-choice.ts";
 
 function makeLimit(key: string, kind: string, label: string, percent: number): LimitView {
-    return { key: key, kind: kind, label: label, percent: percent, resetsAt: null, isActive: false };
+    return {
+        key: key,
+        kind: kind,
+        label: label,
+        percent: percent,
+        resetsAt: null,
+        isActive: false,
+        isWrappingUp: false
+    };
 }
 
 function choose(limits: LimitView[], hasUsedFable: boolean): string | null {
@@ -52,5 +60,27 @@ describe("automatic menu limit", () => {
 
     it("shouldShowNothingWithoutLimits", () => {
         assert.equal(choose([], false), null);
+    });
+});
+
+describe("Fable switch", () => {
+    const WEEKLY: LimitView = makeLimit("weekly_all", "weekly_all", "Weekly", 30);
+
+    it("shouldShowOnlyWhenThePlanHasAFableLimit", () => {
+        // Pro uses Fable only through usage credits, so it has no Fable limit to show or hide
+        assert.equal(getHasFableLimit([FIVE_HOUR, WEEKLY]), false);
+        assert.equal(getHasFableLimit([FIVE_HOUR, WEEKLY, FABLE]), true);
+        assert.equal(getHasFableLimit([]), false);
+    });
+
+    it("shouldShowDuringAPromotionThatGivesEveryPlanFable", () => {
+        // The plan is the same; the service simply lists a Fable limit while the promotion runs
+        let promotion: LimitView = makeLimit("weekly_scoped:fable", "weekly_scoped", "Fable", 0);
+
+        assert.equal(getHasFableLimit([FIVE_HOUR, WEEKLY, promotion]), true);
+    });
+
+    it("shouldIgnoreOtherModelLimits", () => {
+        assert.equal(getHasFableLimit([makeLimit("weekly_scoped:opus", "weekly_scoped", "Opus", 10)]), false);
     });
 });

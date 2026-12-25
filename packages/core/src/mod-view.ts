@@ -34,6 +34,7 @@ export type ModLimit = {
     percent: number;
     tone: ModToneValue;
     resets: string | null;
+    isWrappingUp: boolean;
 };
 
 export type ModView = {
@@ -124,7 +125,8 @@ export function buildModView(input: ModViewInput): ModView {
             label: limit.label,
             percent: Math.round(limit.percent),
             tone: getTone(limit.percent, input.settings),
-            resets: resets
+            resets: resets,
+            isWrappingUp: limit.isWrappingUp === true
         });
     }
 

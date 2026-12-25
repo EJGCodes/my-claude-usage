@@ -37,6 +37,8 @@ export type LimitReading = {
     resetsAt: number | null;
     scopeModel: string | null;
     isActive: boolean;
+    // Past 100% while Claude Code wraps up a response, shown as 100%; absent in readings saved before it existed
+    isWrappingUp?: boolean;
 };
 
 // Server split of the weekly usage by surface (Claude Code, Chats, Cowork, & Other)
@@ -84,6 +86,7 @@ export type LimitView = {
     percent: number;
     resetsAt: string | null;
     isActive: boolean;
+    isWrappingUp: boolean;
 };
 
 export type UsageView = {

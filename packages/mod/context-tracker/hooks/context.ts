@@ -34,6 +34,30 @@ type ContextRow = {
     name: string;
 };
 
+type UsedRow = ContextRow & { tokens: number };
+
+// MCP tools and MCP server instructions are two rows in /context; the panel shows them as one
+function getIsMCP(row: ContextRow): boolean {
+    return row.id == "mcp_tools" || row.name.toLowerCase().includes("mcp");
+}
+
+function mergeMCPRows(rows: UsedRow[]): UsedRow[] {
+    let merged: UsedRow[] = rows.filter((row) => !getIsMCP(row));
+    let mcpTokens: number = 0;
+
+    for (let i = 0; i < rows.length; i++) {
+        if (getIsMCP(rows[i]!)) {
+            mcpTokens += rows[i]!.tokens;
+        }
+    }
+
+    if (mcpTokens > 0) {
+        merged.push({ id: "mcp_tools", name: "MCP", tokens: mcpTokens });
+    }
+
+    return merged;
+}
+
 // otherIndex counts the categories that aren't one of the app's own colors, so each gets the next color in turn
 function getAppColor(row: ContextRow, otherIndex: number): string {
     let color: string = OTHER_COLORS[otherIndex % OTHER_COLORS.length]!;
@@ -63,7 +87,9 @@ export async function readContext($: EngineInterface): Promise<ContextView | nul
         let breakdown = context.breakdown;
 
         if (breakdown != null && breakdown.rawMaxTokens > 0) {
-            let parts = breakdown.categories.filter((row) => row.kind == "used" && row.tokens > 0);
+            let parts: UsedRow[] = mergeMCPRows(breakdown.categories.filter((row) => {
+                return row.kind == "used" && row.tokens > 0;
+            }));
             let reserve: number = 0;
 
             for (let i = 0; i < breakdown.categories.length; i++) {

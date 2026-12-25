@@ -132,6 +132,17 @@ function getColor(limit: ModLimit): string {
     return color;
 }
 
+// "100% (wrapping up)" while Claude Code finishes a response past the limit
+function formatPercent(limit: ModLimit): string {
+    let text: string = `${limit.percent}%`;
+
+    if (limit.isWrappingUp === true) {
+        text = `${limit.percent}% (wrapping up)`;
+    }
+
+    return text;
+}
+
 // VS Code's bars stay orange; elsewhere they warn by color
 function getFillColor(limit: ModLimit, surface: string): string {
     let color: string = "claude";
@@ -261,12 +272,12 @@ export const register: Register = (on) => {
                                      backgroundColor="claude" />
                             </Box>
                         )}
-                        <Text weight="semibold" tabular>{`${shown.percent}%`}</Text>
+                        <Text weight="semibold" tabular>{formatPercent(shown)}</Text>
                     </Box>
                     {others.map((limit) => (
                         <Box gap={1} flexShrink={0}>
                             <Text>{limit.label}</Text>
-                            <Text weight="semibold" tabular>{`${limit.percent}%`}</Text>
+                            <Text weight="semibold" tabular>{formatPercent(limit)}</Text>
                         </Box>
                     ))}
                 </Box>
@@ -289,7 +300,7 @@ export const register: Register = (on) => {
                              backgroundColor={getFillColor(limit, e.surface)} />
                     </Box>
                 )}
-                <Text weight="semibold" tabular>{`${limit.percent}%`}</Text>
+                <Text weight="semibold" tabular>{formatPercent(limit)}</Text>
                 {view!.isFull && limit.resets != null && <Text dimColor>{limit.resets}</Text>}
             </Box>
         );

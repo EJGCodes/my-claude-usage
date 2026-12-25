@@ -4,8 +4,10 @@ import { BrowserWindow, ipcMain, screen, systemPreferences } from "electron";
 import type { Rectangle } from "electron";
 
 import { formatResetPhrase } from "@mcu/core";
-import type { ChatUsage, LimitUsage, LimitView, Settings, UsageCore, UsageView } from "@mcu/core";
+import type { ChatUsage, LimitReading, LimitUsage, LimitView, Settings, UsageCore, UsageView } from "@mcu/core";
 
+import { applySettingChanges } from "./app-settings.ts";
+import { getHasFableLimit } from "./limit-choice.ts";
 import { describeLoginHelp } from "./login-help.ts";
 import { getThemeBackground, loadThemedPage } from "./window-theme.ts";
 
@@ -29,6 +31,9 @@ export type PanelLimit = {
 
 export type PanelData = {
     limits: PanelLimit[];
+    // Whether the plan has a Fable limit at all, shown or not, and whether it's shown
+    hasFable: boolean;
+    isFableShown: boolean;
     lastCheck: string | null;
     isStale: boolean;
     loginHelp: string | null;
@@ -52,6 +57,10 @@ function describePace(runsOut: string | null): string | null {
 // "58% used, resets at 11:40 pm" or "58% used, resets on Sunday at 8:00 am"
 function describeLimit(limit: LimitView, usage: LimitUsage | undefined, isAppSplitShown: boolean): PanelLimit {
     let details: string = `${Math.round(limit.percent)}% used`;
+
+    if (limit.isWrappingUp) {
+        details = `${Math.round(limit.percent)}% used (wrapping up)`;
+    }
     let usedBy: string | null = null;
 
     if (limit.resetsAt != null) {
@@ -81,7 +90,8 @@ export class UsageWindow {
     private userPosition: { x: number; y: number } | null = null;
     private isUserMoving: boolean = false;
 
-    public constructor(core: UsageCore, appDir: string, onOpenSettings: () => void) {
+    // onCopyUsage copies; the panel says "Copied!" itself
+    public constructor(core: UsageCore, appDir: string, onOpenSettings: () => void, onCopyUsage: () => boolean) {
         this.core = core;
         this.preloadPath = path.join(appDir, "dist", "preload.cjs");
         this.pagePath = path.join(appDir, "ui", "usage.html");
@@ -93,6 +103,20 @@ export class UsageWindow {
         ipcMain.on("mcu:open-settings", () => {
             this.hide();
             onOpenSettings();
+        });
+        ipcMain.handle("mcu:copy-usage", (event) => {
+            let isFromPanel: boolean = this.window != null && !this.window.isDestroyed()
+                && event.sender == this.window.webContents;
+
+            return isFromPanel && onCopyUsage();
+        });
+        ipcMain.on("mcu:set-fable", (event, isShown: unknown) => {
+            let isFromPanel: boolean = this.window != null && !this.window.isDestroyed()
+                && event.sender == this.window.webContents;
+
+            if (isFromPanel && typeof isShown === "boolean") {
+                applySettingChanges(this.core, { isFableShown: isShown });
+            }
         });
     }
 
@@ -114,8 +138,14 @@ export class UsageWindow {
             lastCheck = usage.lastCheck;
         }
 
+        // From the latest reading, not the shown limits, so the switch stays while Fable is hidden
+        let latestLimits: LimitReading[] = this.core.getLatestReading()?.limits ?? [];
+        let hasFable: boolean = getHasFableLimit(latestLimits);
+
         return {
             limits: limits,
+            hasFable: hasFable,
+            isFableShown: settings.isFableShown,
             lastCheck: lastCheck,
             isStale: view.isStale,
             loginHelp: describeLoginHelp(view.staleReason, this.core.getLoginRenewalStatus()),
@@ -209,18 +239,54 @@ export class UsageWindow {
         window.setPosition(x, y);
     }
 
+    private resizeTimer: NodeJS.Timeout | null = null;
+
+    // Next to the tray the bottom edge stays put; once dragged, the top edge does
+    private applyHeight(window: BrowserWindow, height: number): void {
+        let bounds: Rectangle = window.getBounds();
+        let top: number = bounds.y + bounds.height - height;
+
+        if (this.userPosition != null) {
+            top = bounds.y;
+        }
+
+        window.setBounds({ x: bounds.x, y: top, width: bounds.width, height: height });
+    }
+
+    // While the panel is open, a change in height (such as Fable shown or hidden) eases in at the fade's speed;
+    // opening, and reduced motion, set it at once
     private setHeight(height: unknown): void {
         if (this.window != null && typeof height === "number" && height > 0 && height < 2000) {
-            let bounds: Rectangle = this.window.getBounds();
-            let newHeight: number = Math.ceil(height);
-            let top: number = bounds.y + bounds.height - newHeight;
+            let window: BrowserWindow = this.window;
+            let from: number = window.getBounds().height;
+            let to: number = Math.ceil(height);
+            let start: number = Date.now();
+            let isEased: boolean = window.isVisible() && !this.isClosing
+                && !systemPreferences.getAnimationSettings().prefersReducedMotion;
 
-            // Next to the tray the bottom edge stays put; once dragged, the top edge does
-            if (this.userPosition != null) {
-                top = bounds.y;
+            if (this.resizeTimer != null) {
+                clearInterval(this.resizeTimer);
+                this.resizeTimer = null;
             }
 
-            this.window.setBounds({ x: bounds.x, y: top, width: bounds.width, height: newHeight });
+            if (isEased && from != to) {
+                this.resizeTimer = setInterval(() => {
+                    let progress: number = Math.min((Date.now() - start) / FADE_DURATION, 1);
+                    let eased: number = 1 - Math.pow(1 - progress, 3);
+
+                    if (!window.isDestroyed()) {
+                        this.applyHeight(window, Math.round(from + ((to - from) * eased)));
+                    }
+
+                    if (progress >= 1 && this.resizeTimer != null) {
+                        clearInterval(this.resizeTimer);
+                        this.resizeTimer = null;
+                    }
+                }, FADE_STEP);
+            }
+            else {
+                this.applyHeight(window, to);
+            }
         }
     }
 

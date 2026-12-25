@@ -36,6 +36,7 @@ export class SettingsWindow {
     private window: BrowserWindow | null = null;
     private preloadPath: string;
     private pagePath: string;
+    private trySetShortcut: ((accelerator: string | null) => boolean) | null = null;
 
     public constructor(core: UsageCore, appDir: string, onRunSetup: () => void) {
         this.core = core;
@@ -45,6 +46,7 @@ export class SettingsWindow {
 
         ipcMain.handle("mcu:settings:get", (event) => this.getDataFor(event));
         ipcMain.handle("mcu:settings:update", (event, changes: unknown) => this.update(event, changes));
+        ipcMain.handle("mcu:settings:shortcut", (event, accelerator: unknown) => this.setShortcut(event, accelerator));
         ipcMain.handle("mcu:settings:file-changes", (event) => this.getFileChangesFor(event));
         ipcMain.handle("mcu:history:clear", (event) => this.confirmClearHistory(event));
         ipcMain.handle("mcu:settings:run-setup", (event) => {
@@ -96,6 +98,26 @@ export class SettingsWindow {
     }
 
     // Only plain objects reach the core, which ignores unknown keys and values of the wrong type
+    public setShortcutSetter(trySetShortcut: (accelerator: string | null) => boolean): void {
+        this.trySetShortcut = trySetShortcut;
+    }
+
+    // Saved only once it's registered, so a shortcut another app already uses is never kept
+    private setShortcut(event: IpcMainInvokeEvent, accelerator: unknown): boolean {
+        let isValid: boolean = accelerator === null || (typeof accelerator === "string" && accelerator.length > 0);
+        let isSet: boolean = false;
+
+        if (this.getIsFromThisWindow(event) && isValid && this.trySetShortcut != null) {
+            isSet = this.trySetShortcut(accelerator as string | null);
+
+            if (isSet) {
+                applySettingChanges(this.core, { copyUsageShortcut: accelerator as string | null });
+            }
+        }
+
+        return isSet;
+    }
+
     private update(event: IpcMainInvokeEvent, changes: unknown): Settings | null {
         let settings: Settings | null = null;
         let isObject: boolean = changes != null && typeof changes === "object" && !Array.isArray(changes);

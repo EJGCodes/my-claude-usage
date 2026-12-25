@@ -4,7 +4,12 @@
 const ASKING_PARAGRAPH: string = "When the user asks about their usage, limits, reset times, or when they'll run "
     + "out, call mcu_get_usage with isUserAsking true and answer from it, including each limit's runsOut estimate "
     + "when there is one, and usedBy when they ask which Claude app used it (\"Roughly\" marks an estimate). "
-    + "Call mcu_get_usage_patterns only when they ask about their usage habits.";
+    + "Call mcu_get_usage_patterns only when they ask about their usage habits. A limit with isWrappingUp is used "
+    + "up while Claude Code finishes a response; call it \"100% (wrapping up)\".";
+
+// Claude Code may gain its own way to read usage; one source keeps Claude from reading it twice
+const SOURCE_PARAGRAPH: string = "If you also have a built-in tool that reads plan usage, use mcu_get_usage "
+    + "instead, and don't call both.";
 
 const AUTO_CHECK_INSTRUCTIONS: string[] = [
     "My Claude Usage tracks the user's Claude plan limits.",
@@ -17,6 +22,7 @@ const AUTO_CHECK_INSTRUCTIONS: string[] = [
     "If isStale is true, give the stats first, then a sentence starting \"Note that\" saying the numbers may be "
         + "higher now, since My Claude Usage last checked them at lastCheck.",
     ASKING_PARAGRAPH,
+    SOURCE_PARAGRAPH,
     "In Claude Code (the terminal or the Desktop app's Code tab), don't call mcu_get_usage after every response; "
         + "My Claude Usage shows its own line there.",
     "Never guess or estimate usage numbers yourself, and never bring up usage outside these rules."
@@ -27,6 +33,7 @@ const ON_REQUEST_INSTRUCTIONS: string[] = [
     "My Claude Usage tracks the user's Claude plan limits. The user turned off automatic usage checks, so don't "
         + "call mcu_get_usage after every response.",
     ASKING_PARAGRAPH,
+    SOURCE_PARAGRAPH,
     "Never guess or estimate usage numbers yourself, and never bring up usage unless the user asks."
 ];
 

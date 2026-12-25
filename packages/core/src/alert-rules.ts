@@ -1,10 +1,9 @@
+import { getIsResetDrop } from "./limit-window.ts";
+
 // Alert rules from section 5 of the plan: decide when a usage line is shown; they never affect tracking
 
 // A window counts as new when its reset time moves by more than this
 const RESET_TOLERANCE = 5 * 60 * 1000;
-
-// Scoped limits can have no reset time, so a drop this large also counts as a new window
-const RESET_DROP = 10;
 
 // Levels are the ones the user has switched on; defaults are lines at 40% and 60% and "Heads up!" at 75% and 90%
 export type AlertSettings = {
@@ -63,7 +62,8 @@ function getIsNewWindow(state: LimitAlertState, input: LimitAlertInput, now: num
     let hasResetPassed: boolean = state.windowResetsAt != null && now >= state.windowResetsAt;
     let hasResetMoved: boolean = state.windowResetsAt != null && input.resetsAt != null
         && Math.abs(input.resetsAt - state.windowResetsAt) > RESET_TOLERANCE;
-    let hasDropped: boolean = state.lastPercent != null && (state.lastPercent - input.percent) >= RESET_DROP;
+    // Also a free "limit reset", which drops a limit before its reset time
+    let hasDropped: boolean = state.lastPercent != null && getIsResetDrop(state.lastPercent, input.percent);
 
     return hasResetPassed || hasResetMoved || hasDropped;
 }

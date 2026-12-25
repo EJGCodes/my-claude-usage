@@ -10,6 +10,8 @@ import type { HistoryRepair } from "./history-repair.ts";
 import type { SessionState } from "./session-measure.ts";
 import { createPaceState } from "./pace-alert.ts";
 import type { PaceState } from "./pace-alert.ts";
+import { findPromotion, KNOWN_PROMOTIONS } from "./promotions.ts";
+import type { Promotion } from "./promotions.ts";
 import { createToastState } from "./toast-rules.ts";
 import type { ToastLevelState } from "./toast-rules.ts";
 import type { PatternPoint } from "./usage-patterns.ts";
@@ -20,7 +22,7 @@ import type { Account, LimitReading, SurfaceShare, UsageReading } from "./types.
 // Settings that apply to every account use this account id
 export const GLOBAL_ACCOUNT = "";
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
 const READING_RETENTION = 90 * 24 * 60 * 60 * 1000;
 const HOURLY_RETENTION = 365 * 24 * 60 * 60 * 1000;
 const HOUR = 60 * 60 * 1000;
@@ -47,10 +49,24 @@ CREATE TABLE IF NOT EXISTS readings (
     source TEXT NOT NULL,
     limit_key TEXT NOT NULL,
     percent REAL NOT NULL,
-    resets_at INTEGER
+    resets_at INTEGER,
+    promo_multiplier REAL
 );
 
 CREATE INDEX IF NOT EXISTS readings_by_limit ON readings (account_id, limit_key, taken_at);
+
+CREATE TABLE IF NOT EXISTS background_rises (
+    account_id TEXT NOT NULL,
+    taken_at INTEGER NOT NULL,
+    points REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS promotions (
+    name TEXT PRIMARY KEY,
+    starts_at INTEGER NOT NULL,
+    ends_at INTEGER NOT NULL,
+    multiplier REAL NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS hourly_averages (
     account_id TEXT NOT NULL,
@@ -121,7 +137,41 @@ export class HistoryStore {
         this.database = new DatabaseSync(filePath);
         this.database.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
         this.database.exec(SCHEMA_SQL);
+        this.addPromotionColumn();
+        this.saveKnownPromotions();
         this.database.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
+    }
+
+    // History made before promotions were tracked has no column to mark them
+    private addPromotionColumn(): void {
+        let columns: Row[] = this.database.prepare("PRAGMA table_info(readings);").all();
+        let hasColumn: boolean = columns.some((column) => column.name == "promo_multiplier");
+
+        if (!hasColumn) {
+            this.database.exec("ALTER TABLE readings ADD COLUMN promo_multiplier REAL;");
+        }
+    }
+
+    private saveKnownPromotions(): void {
+        let insert: StatementSync = this.database.prepare(`
+            INSERT OR REPLACE INTO promotions (name, starts_at, ends_at, multiplier) VALUES (?, ?, ?, ?);
+        `);
+
+        for (let i = 0; i < KNOWN_PROMOTIONS.length; i++) {
+            let promotion: Promotion = KNOWN_PROMOTIONS[i]!;
+            insert.run(promotion.name, promotion.startsAt, promotion.endsAt, promotion.multiplier);
+        }
+    }
+
+    public getPromotions(): Promotion[] {
+        let rows: Row[] = this.prepare("SELECT name, starts_at, ends_at, multiplier FROM promotions;").all();
+
+        return rows.map((row) => ({
+            name: String(row.name),
+            startsAt: Number(row.starts_at),
+            endsAt: Number(row.ends_at),
+            multiplier: Number(row.multiplier)
+        }));
     }
 
     // What was repaired when the file was opened, or null when it was healthy
@@ -177,13 +227,16 @@ export class HistoryStore {
 
     public saveReading(accountID: string, reading: UsageReading): void {
         let insertLimit: StatementSync = this.prepare(`
-            INSERT INTO readings (account_id, taken_at, source, limit_key, percent, resets_at)
-            VALUES (?, ?, ?, ?, ?, ?);
+            INSERT INTO readings (account_id, taken_at, source, limit_key, percent, resets_at, promo_multiplier)
+            VALUES (?, ?, ?, ?, ?, ?, ?);
         `);
+        let promotion: Promotion | null = findPromotion(this.getPromotions(), reading.takenAt);
+        let multiplier: number | null = promotion?.multiplier ?? null;
 
         for (let i = 0; i < reading.limits.length; i++) {
             let limit: LimitReading = reading.limits[i]!;
-            insertLimit.run(accountID, reading.takenAt, reading.source, limit.key, limit.percent, limit.resetsAt);
+            insertLimit.run(accountID, reading.takenAt, reading.source, limit.key, limit.percent, limit.resetsAt,
+                            multiplier);
         }
 
         if (reading.surfaces != null && reading.surfacesAsOf != null) {
@@ -251,12 +304,41 @@ export class HistoryStore {
         return row != null;
     }
 
+    // ********** Background Work **********
+
+    // A weekly rise only background work explains, such as Claude Duet's check-ins
+    public saveBackgroundRise(accountID: string, takenAt: number, points: number): void {
+        this.prepare("INSERT INTO background_rises (account_id, taken_at, points) VALUES (?, ?, ?);")
+            .run(accountID, takenAt, points);
+    }
+
+    public getBackgroundPoints(accountID: string, since: number): number {
+        let row: Row | undefined = this.prepare(`
+            SELECT SUM(points) AS points FROM background_rises WHERE account_id = ? AND taken_at >= ?;
+        `).get(accountID, since);
+
+        return Number(row?.points ?? 0);
+    }
+
+    // Every reading since then, promotions included, for forecasts that follow the current pace
     public getPatternHistory(accountID: string, limitKey: string, since: number): PatternPoint[] {
-        let rows: Row[] = this.prepare(`
+        return this.toPatternPoints(this.prepare(`
             SELECT taken_at, percent, resets_at FROM readings
             WHERE account_id = ? AND limit_key = ? AND taken_at >= ?
             ORDER BY taken_at;
-        `).all(accountID, limitKey, since);
+        `).all(accountID, limitKey, since));
+    }
+
+    // The readings habits are learned from: none taken during a promotion, when the bars filled more slowly
+    public getHabitHistory(accountID: string, limitKey: string, since: number): PatternPoint[] {
+        return this.toPatternPoints(this.prepare(`
+            SELECT taken_at, percent, resets_at FROM readings
+            WHERE account_id = ? AND limit_key = ? AND taken_at >= ? AND promo_multiplier IS NULL
+            ORDER BY taken_at;
+        `).all(accountID, limitKey, since));
+    }
+
+    private toPatternPoints(rows: Row[]): PatternPoint[] {
         let points: PatternPoint[] = [];
 
         for (let i = 0; i < rows.length; i++) {
@@ -339,6 +421,7 @@ export class HistoryStore {
                 GROUP BY account_id, limit_key, taken_at / ${HOUR};
             `).run(readingCutoff);
             this.prepare("DELETE FROM readings WHERE taken_at < ?;").run(readingCutoff);
+            this.prepare("DELETE FROM background_rises WHERE taken_at < ?;").run(readingCutoff);
             this.prepare("DELETE FROM hourly_averages WHERE hour_start < ?;").run(now - HOURLY_RETENTION);
             this.prepare("DELETE FROM surface_shares WHERE as_of < ?;").run(now - HOURLY_RETENTION);
             this.prepare("DELETE FROM claude_code_sessions WHERE updated_at < ?;").run(now - SESSION_RETENTION);

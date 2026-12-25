@@ -35,12 +35,27 @@ function formatPercent(percent: number): string {
     return `${Math.round(percent)}%`;
 }
 
-// How a limit is named in a sentence: "your 5-hour limit", "your weekly limit", "your Fable limit"
+// "100% (wrapping up)" while Claude Code finishes a response past the limit
+export function formatLimitPercent(limit: LimitReading): string {
+    let text: string = formatPercent(limit.percent);
+
+    if (limit.isWrappingUp === true) {
+        text = `${text} (wrapping up)`;
+    }
+
+    return text;
+}
+
+// How a limit is named in a sentence: "your 5-hour limit", "your weekly limit", "your Fable limit", or "your team's
+// weekly limit" for one the team shares
 function getSentenceName(limit: LimitReading): string {
     let name: string = limit.label;
 
     if (limit.kind == LimitKind.WeeklyAll) {
         name = "weekly";
+    }
+    else if (limit.label.startsWith("Team ")) {
+        name = `team's ${limit.label.slice("Team ".length)}`;
     }
 
     return name;
@@ -221,10 +236,10 @@ function formatTotals(sorted: LimitReading[], picker: PhrasingPicker): string[] 
 
         if (limit.kind == LimitKind.WeeklyScoped) {
             let name: string = `weekly ${limit.label} limit`;
-            sentences.push(pickPhrasing(SCOPED_PHRASINGS, picker)(name, formatPercent(limit.percent)));
+            sentences.push(pickPhrasing(SCOPED_PHRASINGS, picker)(name, formatLimitPercent(limit)));
         }
         else {
-            mainParts.push(`${formatPercent(limit.percent)} of your ${getSentenceName(limit)} limit`);
+            mainParts.push(`${formatLimitPercent(limit)} of your ${getSentenceName(limit)} limit`);
         }
     }
 
@@ -336,7 +351,7 @@ export function formatStatusLine(limits: LimitReading[], isStale: boolean, lastC
     let parts: string[] = [];
 
     for (let i = 0; i < sorted.length; i++) {
-        let part: string = `${sorted[i]!.label} ${formatPercent(sorted[i]!.percent)}`;
+        let part: string = `${sorted[i]!.label} ${formatLimitPercent(sorted[i]!)}`;
 
         if (i == 0 && sorted[i]!.resetsAt != null) {
             part = `${part} · resets ${formatTime(sorted[i]!.resetsAt!, now)}`;
@@ -362,7 +377,7 @@ export function formatSessionContext(limits: LimitReading[], isStatusLineHidden:
     let context: string = "";
 
     for (let i = 0; i < sorted.length; i++) {
-        let part: string = `${getSentenceName(sorted[i]!)} limit ${formatPercent(sorted[i]!.percent)} used`;
+        let part: string = `${getSentenceName(sorted[i]!)} limit ${formatLimitPercent(sorted[i]!)} used`;
 
         if (sorted[i]!.resetsAt != null) {
             part = `${part}, resets ${formatTime(sorted[i]!.resetsAt!, now)}`;
@@ -387,4 +402,71 @@ export function formatSessionContext(limits: LimitReading[], isStatusLineHidden:
     }
 
     return context;
+}
+
+// ********** Copy Usage **********
+
+// "A and B", or "A, B, and C": the copied text is plain prose, so it uses "and" rather than "&"
+function joinWithAnd(items: string[]): string {
+    let text: string = items.join("");
+
+    if (items.length == 2) {
+        text = `${items[0]} and ${items[1]}`;
+    }
+    else if (items.length > 2) {
+        text = `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
+    }
+
+    return text;
+}
+
+// What "Copy usage" puts on the clipboard, in the user's own voice, ready to paste into any Claude chat: "My Claude
+// usage as of 1:20 pm: I've used 48% of my 5-hour limit and 31% of my weekly limit. I've also used 12% of my weekly
+// Fable limit. My 5-hour limit resets at 1:40 pm." It says when old numbers were last updated
+export function formatCopyText(limits: LimitReading[], takenAt: number, isStale: boolean, now: number): string | null {
+    let text: string | null = null;
+
+    if (limits.length > 0) {
+        let sorted: LimitReading[] = sortForLine(limits);
+        let mainParts: string[] = [];
+        let scopedParts: string[] = [];
+        let sentences: string[] = [];
+        let lead: LimitReading = sorted[0]!;
+        let asOf: string = `as of ${formatTime(takenAt, now)}`;
+
+        for (let i = 0; i < sorted.length; i++) {
+            let limit: LimitReading = sorted[i]!;
+
+            if (limit.kind == LimitKind.WeeklyScoped) {
+                scopedParts.push(`${formatLimitPercent(limit)} of my weekly ${limit.label} limit`);
+            }
+            else {
+                mainParts.push(`${formatLimitPercent(limit)} of my ${getSentenceName(limit)} limit`);
+            }
+        }
+
+        // The Fable sentence follows the main one, so it says "also"; alone it doesn't
+        if (mainParts.length > 0) {
+            sentences.push(`I've used ${joinWithAnd(mainParts)}.`);
+        }
+
+        if (scopedParts.length > 0 && mainParts.length > 0) {
+            sentences.push(`I've also used ${joinWithAnd(scopedParts)}.`);
+        }
+        else if (scopedParts.length > 0) {
+            sentences.push(`I've used ${joinWithAnd(scopedParts)}.`);
+        }
+
+        if (isStale) {
+            asOf = `${asOf}, when it last updated`;
+        }
+
+        if (lead.resetsAt != null) {
+            sentences.push(`My ${getSentenceName(lead)} limit resets ${formatResetPhrase(lead.resetsAt, now)}.`);
+        }
+
+        text = `My Claude usage ${asOf}: ${sentences.join(" ")}`;
+    }
+
+    return text;
 }

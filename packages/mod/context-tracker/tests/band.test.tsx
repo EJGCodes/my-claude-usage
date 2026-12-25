@@ -11,6 +11,7 @@ const CONTEXT_USAGE = {
                 { name: "System prompt", tokens: 6000, color: "promptBorder", kind: "used", isDeferred: false },
                 { id: "messages", name: "Messages", tokens: 50000, color: "blue", kind: "used", isDeferred: false },
                 { id: "mcp_tools", name: "MCP tools", tokens: 4000, color: "ide", kind: "used", isDeferred: false },
+                { name: "MCP server instructions", tokens: 2000, color: "ide", kind: "used", isDeferred: false },
                 { name: "Autocompact buffer", tokens: 33000, color: "inactive", kind: "buffer", isDeferred: false },
                 { name: "Free space", tokens: 107000, color: "inactive", kind: "free", isDeferred: false }
             ]
@@ -126,6 +127,20 @@ test("updates the number once the engine measures a turn", async ($, on) => {
     expect((await ui.find({ type: "Text", text: /^45%$/ }))?.text).toBe("45%");
     await ui.unmount();
     currentUsage = CONTEXT_USAGE;
+});
+
+test("shows both MCP rows as one entry, in the bar and the legend", async ($, on) => {
+    await startWith($, on, null);
+
+    let ui = await $.ui.mount({ ...BAND, surface: "desktop" });
+    let names = (await ui.findAll({ type: "Text" })).filter((text: any) => /^MCP$/.test(String(text.text)));
+    let pink = (await ui.findAll({ type: "Box" })).filter((box: any) => {
+        return box.props?.backgroundColor === "#e86ab0" && box.props?.width === "3%";
+    });
+
+    expect(names.length).toBe(1);
+    expect(pink.length).toBe(1);
+    await ui.unmount();
 });
 
 test("colors MCP pink and gives gray categories the village colors", async ($, on) => {

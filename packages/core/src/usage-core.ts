@@ -30,9 +30,10 @@ import { buildChatUsage } from "./chat-usage.ts";
 import type { ChatUsage } from "./chat-usage.ts";
 import { buildLimitPattern, getPatternSince } from "./usage-patterns.ts";
 import { forecastLimit, getForecastWindow } from "./forecast.ts";
-import { applyPassedResets, getNextReset } from "./limit-window.ts";
+import { applyPassedResets, getIsEarlyReset, getNextReset } from "./limit-window.ts";
 import type { Forecast } from "./forecast.ts";
 import type { LimitPattern, PatternPoint } from "./usage-patterns.ts";
+import { getBackgroundRise, moveBackgroundShare } from "./background-work.ts";
 import { estimateSessionSplit, getSplitSince, getWeeklySplit } from "./usage-split.ts";
 import type { UsageSplit } from "./usage-split.ts";
 import { buildPaceAlert, checkPace } from "./pace-alert.ts";
@@ -42,17 +43,19 @@ import type { ModView } from "./mod-view.ts";
 import { createSessionState, measureSession } from "./session-measure.ts";
 import type { SessionRise, SessionState } from "./session-measure.ts";
 import {
+    formatCopyText,
     formatQuickNote,
     formatSessionContext,
     formatStatusLine,
     formatUsageLine,
     pickRandomPhrasing
 } from "./usage-line.ts";
-import { AlertKind, buildLevelAlert, checkToastLevels } from "./toast-rules.ts";
+import { AlertKind, buildLevelAlert, buildResetAlert, checkToastLevels } from "./toast-rules.ts";
 import type { ToastCheck, UsageAlert } from "./toast-rules.ts";
 import type { WebFetchResult, WebUsageSource } from "./web-source.ts";
 
 const MINUTE = 60 * 1000;
+const WEEK = 7 * 24 * 60 * MINUTE;
 const ACTIVE_POLL_INTERVAL = 5 * MINUTE;
 const IDLE_POLL_INTERVAL = 15 * MINUTE;
 const MAX_BACKOFF = 30 * MINUTE;
@@ -172,7 +175,37 @@ export class UsageCore {
         return hasChanged;
     }
 
+    // Limits the user can see that dropped back before their reset time, such as after a free "limit reset"
+    private findEarlyResets(reading: UsageReading): LimitReading[] {
+        let resets: LimitReading[] = [];
+        let previous: LimitReading[] = this.latest?.limits ?? [];
+
+        for (let i = 0; i < reading.limits.length; i++) {
+            let next: LimitReading = reading.limits[i]!;
+            let before: LimitReading | undefined = previous.find((limit) => limit.key == next.key);
+
+            if (before != null && this.getIsLimitShown(next) && getIsEarlyReset(before, next, reading.takenAt)) {
+                resets.push(next);
+            }
+        }
+
+        return resets;
+    }
+
     private applyReading(accountID: string, reading: UsageReading): void {
+        let earlyResets: LimitReading[] = this.findEarlyResets(reading);
+        let isCodeActive: boolean = this.lastClaudeCodeActivityAt != null
+            && (reading.takenAt - this.lastClaudeCodeActivityAt) < CLAUDE_CODE_ACTIVE_WINDOW;
+        let backgroundRise: number | null = null;
+
+        if (this.latest != null) {
+            backgroundRise = getBackgroundRise(this.latest.limits, reading.limits, isCodeActive);
+        }
+
+        if (backgroundRise != null) {
+            this.store.saveBackgroundRise(accountID, reading.takenAt, backgroundRise);
+        }
+
         if (this.getHasUsageChanged(reading)) {
             this.lastUsageChangeAt = reading.takenAt;
         }
@@ -182,6 +215,11 @@ export class UsageCore {
         this.latest = reading;
         this.lastCheckAt = reading.takenAt;
         this.staleReason = StaleReason.None;
+
+        for (let i = 0; i < earlyResets.length; i++) {
+            this.emitAlert(buildResetAlert(earlyResets[i]!));
+        }
+
         this.checkToastLevels(accountID);
         this.checkPaceAlerts(accountID);
     }
@@ -605,7 +643,14 @@ export class UsageCore {
                 else if (limit.kind == LimitKind.Session && limit.resetsAt != null) {
                     let since: number = getSplitSince(limit.resetsAt);
                     split = estimateSessionSplit(limit, surfaces,
-                                                 this.store.getSplitHistory(this.account.accountID, since));
+                                                 this.store.getSplitHistory(this.account.accountID, since),
+                                                 this.store.getBackgroundPoints(this.account.accountID, since));
+                }
+
+                // Background work, such as Claude Duet's, gets its own entry instead of counting as chats
+                if (split != null && limit.kind == LimitKind.WeeklyAll && limit.resetsAt != null) {
+                    split = moveBackgroundShare(split, this.store.getBackgroundPoints(this.account.accountID,
+                                                                                       limit.resetsAt - WEEK));
                 }
 
                 if (split != null) {
@@ -632,9 +677,10 @@ export class UsageCore {
                     name = "weekly";
                 }
 
+                // Readings from a promotion would make habits look lighter than they are
                 patterns.push(buildLimitPattern(name,
-                                                this.store.getPatternHistory(this.account.accountID,
-                                                                             limits[i]!.key, since)));
+                                                this.store.getHabitHistory(this.account.accountID,
+                                                                           limits[i]!.key, since)));
             }
         }
 
@@ -674,6 +720,20 @@ export class UsageCore {
 
     private getShownLimits(): LimitReading[] {
         return this.getCurrentLimits(Date.now()).filter((limit) => this.getIsLimitShown(limit));
+    }
+
+    // The summary "Copy usage" puts on the clipboard; null before the first reading
+    public getCopyText(): string | null {
+        let text: string | null = null;
+        let now: number = Date.now();
+
+        if (this.latest != null && this.lastCheckAt != null) {
+            let isStale: boolean = this.getStaleReason(now) != StaleReason.None;
+
+            text = formatCopyText(this.getShownLimits(), this.lastCheckAt, isStale, now);
+        }
+
+        return text;
     }
 
     // Null means no choice was made yet: the status line script then defers to an existing status line
@@ -891,7 +951,8 @@ export class UsageCore {
                 label: limit.label,
                 percent: limit.percent,
                 resetsAt: this.toISO(limit.resetsAt),
-                isActive: limit.isActive
+                isActive: limit.isActive,
+                isWrappingUp: limit.isWrappingUp === true
             });
         }
 

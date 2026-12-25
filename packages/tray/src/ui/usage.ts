@@ -12,6 +12,8 @@ type PanelLimit = {
 
 type PanelData = {
     limits: PanelLimit[];
+    hasFable: boolean;
+    isFableShown: boolean;
     lastCheck: string | null;
     isStale: boolean;
     loginHelp: string | null;
@@ -23,12 +25,18 @@ type Bridge = {
     ready: () => void;
     hide: () => void;
     openSettings: () => void;
+    copyUsage: () => Promise<boolean>;
+    setFableShown: (isShown: boolean) => void;
     setHeight: (height: number) => void;
     setTheme: (theme: string) => void;
 };
 
 let bridge: Bridge = (window as unknown as { mcu: Bridge }).mcu;
 let currentTheme: string = "light";
+let copyTimer: number | null = null;
+
+// How long the button says "Copied!" before it says "Copy usage info" again
+const COPIED_TIME = 2000;
 
 function getElement(id: string): HTMLElement {
     return document.getElementById(id)!;
@@ -55,6 +63,8 @@ function buildLimitItem(limit: PanelLimit): HTMLLIElement {
     let details: HTMLParagraphElement = document.createElement("p");
     let percent: number = Math.min(Math.max(limit.percent, 0), 100);
 
+    item.className = "limit-item";
+    item.dataset.title = limit.title;
     title.className = "limit-title";
     title.textContent = limit.title;
     bar.className = "limit-bar";
@@ -76,16 +86,85 @@ function buildLimitItem(limit: PanelLimit): HTMLLIElement {
     return item;
 }
 
-function renderLimits(data: PanelData): void {
-    let list: HTMLElement = getElement("limitList");
+// A limit that leaves fades out before it's removed, and one that arrives fades in once the panel has grown, so
+// showing or hiding Fable doesn't jump. Matches LEAVE_TIME in usage.css
+const LEAVE_TIME = 180;
+
+let leaveTimer: number | null = null;
+
+function getIsReducedMotion(): boolean {
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function placeLimits(list: HTMLElement, data: PanelData, shownTitles: string[]): void {
     let items: HTMLLIElement[] = [];
 
     for (let i = 0; i < data.limits.length; i++) {
-        items.push(buildLimitItem(data.limits[i]!));
+        let item: HTMLLIElement = buildLimitItem(data.limits[i]!);
+        let isNew: boolean = shownTitles.length > 0 && !shownTitles.includes(data.limits[i]!.title);
+
+        if (isNew && !getIsReducedMotion()) {
+            item.classList.add("is-entering");
+            requestAnimationFrame(() => requestAnimationFrame(() => item.classList.remove("is-entering")));
+        }
+
+        items.push(item);
     }
 
     list.replaceChildren(...items);
+    requestAnimationFrame(() => fitWindow());
+}
+
+function renderLimits(data: PanelData): void {
+    let list: HTMLElement = getElement("limitList");
+    let current: HTMLElement[] = Array.from(list.children) as HTMLElement[];
+    let shownTitles: string[] = current.map((item) => item.dataset.title ?? "");
+    let nextTitles: string[] = data.limits.map((limit) => limit.title);
+    let leaving: HTMLElement[] = current.filter((item) => !nextTitles.includes(item.dataset.title ?? ""));
+
+    if (leaveTimer != null) {
+        window.clearTimeout(leaveTimer);
+        leaveTimer = null;
+    }
+
+    if (leaving.length > 0 && data.limits.length > 0 && !getIsReducedMotion()) {
+        for (let i = 0; i < leaving.length; i++) {
+            leaving[i]!.classList.add("is-leaving");
+        }
+
+        leaveTimer = window.setTimeout(() => placeLimits(list, data, shownTitles), LEAVE_TIME);
+    }
+    else {
+        placeLimits(list, data, shownTitles);
+    }
+
     getElement("emptyNote").hidden = data.limits.length > 0;
+    getElement("copyArea").hidden = data.limits.length == 0;
+    getElement("fableRow").hidden = !data.hasFable;
+    (getElement("fableSwitch") as HTMLInputElement).checked = data.isFableShown;
+}
+
+// ********** Copy Usage **********
+
+// The button itself says "Copied!" for a moment; it keeps its width, so nothing around it moves
+async function copyUsage(): Promise<void> {
+    let button: HTMLButtonElement = getElement("copyButton") as HTMLButtonElement;
+
+    button.disabled = true;
+
+    if (await bridge.copyUsage()) {
+        button.textContent = "Copied!";
+    }
+
+    button.disabled = false;
+
+    if (copyTimer != null) {
+        window.clearTimeout(copyTimer);
+    }
+
+    copyTimer = window.setTimeout(() => {
+        button.textContent = "Copy usage info";
+    }, COPIED_TIME);
 }
 
 function renderLastCheck(data: PanelData): void {
@@ -151,7 +230,6 @@ function render(data: PanelData): void {
 
     renderLimits(data);
     renderLastCheck(data);
-    requestAnimationFrame(() => fitWindow());
 }
 
 document.addEventListener("keydown", (event) => {
@@ -162,6 +240,12 @@ document.addEventListener("keydown", (event) => {
 
 getElement("closeButton").addEventListener("click", () => bridge.hide());
 getElement("settingsButton").addEventListener("click", () => bridge.openSettings());
+getElement("copyButton").addEventListener("click", () => {
+    copyUsage();
+});
+getElement("fableSwitch").addEventListener("change", (event) => {
+    bridge.setFableShown((event.target as HTMLInputElement).checked);
+});
 getElement("themeToggle").addEventListener("click", () => toggleTheme());
 bridge.onPanel((data) => render(data));
 bridge.ready();
