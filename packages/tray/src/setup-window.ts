@@ -21,6 +21,8 @@ import type { CliEntryStatus, DesktopEntryStatus } from "@mcu/mcp/install";
 
 import { applyTaskbarIcon, getAppIconPath } from "./app-identity.ts";
 import { applySettingChanges } from "./app-settings.ts";
+import { applyModChoices, getModDir, getModStatuses, ModName } from "./mod-install.ts";
+import type { ModStatus } from "./mod-install.ts";
 import { getScriptRuntime } from "./script-runtime.ts";
 import { SignInResult } from "./web-sign-in.ts";
 import type { SignInResultValue, WebSignIn } from "./web-sign-in.ts";
@@ -52,6 +54,8 @@ export type SetupState = {
         isCurrent: boolean;
     };
     cli: CliEntryStatus;
+    mod: ModStatus;
+    contextMod: ModStatus;
     settings: Settings;
 };
 
@@ -59,6 +63,8 @@ export type SetupChoices = {
     isClaudeCodeWanted: boolean;
     isDesktopWanted: boolean;
     isCliWanted: boolean;
+    isModWanted: boolean;
+    isContextModWanted: boolean;
 };
 
 export class SetupWindow {
@@ -111,7 +117,10 @@ export class SetupWindow {
         let runtime: ScriptRuntime = getScriptRuntime(this.appDir);
         let preview: InstallPreview = previewInstall(runtime);
         let desktop: DesktopEntryStatus = getDesktopEntryStatus(runtime);
-        let cli: CliEntryStatus = await getCliEntryStatus(runtime);
+        let [cli, mods]: [CliEntryStatus, Map<string, ModStatus>] = await Promise.all([
+            getCliEntryStatus(runtime),
+            getModStatuses(getModDir(this.appDir))
+        ]);
 
         return {
             login: { isFound: login != null, email: account?.email ?? null, plan: login?.subscriptionType ?? null },
@@ -129,6 +138,8 @@ export class SetupWindow {
                 isCurrent: desktop.isCurrent
             },
             cli: cli,
+            mod: mods.get(ModName.Limits)!,
+            contextMod: mods.get(ModName.Context)!,
             settings: this.core.getSettings()
         };
     }
@@ -194,6 +205,16 @@ export class SetupWindow {
         }
         else if (choices.isCliWanted === false && state.cli.isInstalled) {
             await removeCliEntry();
+        }
+
+        let isLimitsChanging: boolean = (choices.isModWanted === true) != state.mod.isCurrent;
+        let isContextChanging: boolean = (choices.isContextModWanted === true) != state.contextMod.isCurrent;
+
+        if (state.mod.isAvailable && (isLimitsChanging || isContextChanging)) {
+            await applyModChoices(getModDir(this.appDir), [
+                { name: ModName.Limits, isWanted: choices.isModWanted === true },
+                { name: ModName.Context, isWanted: choices.isContextModWanted === true }
+            ], new Map([[ModName.Limits, state.mod], [ModName.Context, state.contextMod]]));
         }
 
         return this.getState();

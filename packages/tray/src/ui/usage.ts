@@ -14,6 +14,7 @@ type PanelData = {
     limits: PanelLimit[];
     lastCheck: string | null;
     isStale: boolean;
+    loginHelp: string | null;
     theme: string;
 };
 
@@ -98,6 +99,8 @@ function renderLastCheck(data: PanelData): void {
     }
 
     getElement("lastCheck").textContent = text;
+    getElement("loginHelp").textContent = data.loginHelp ?? "";
+    getElement("loginHelp").hidden = data.loginHelp == null;
 }
 
 // ********** Theme **********

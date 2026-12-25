@@ -2,7 +2,7 @@ import type { BrowserWindow, LoadFileOptions } from "electron";
 
 // Windows start in the user's theme: the color behind the page, and the theme ui/theme-start.js reads
 
-const DARK_BACKGROUND = "#1d1a18";
+const DARK_BACKGROUND = "#191919";
 const LIGHT_BACKGROUND = "#ffffff";
 
 export function getThemeBackground(theme: string): string {

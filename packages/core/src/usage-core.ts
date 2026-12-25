@@ -1,9 +1,12 @@
+import { rmSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 
 import { evaluateAlerts } from "./alert-rules.ts";
 import type { AlertDecision, LimitAlertInput, LimitAlertState } from "./alert-rules.ts";
 import { getIsLoginExpired, readClaudeCodeAccount, readClaudeCodeLogin } from "./credentials.ts";
+import { LoginRenewal, RenewalOutcome } from "./login-renewal.ts";
+import type { RenewalOutcomeValue, RenewalStatusValue } from "./login-renewal.ts";
 import type { ClaudeCodeLogin } from "./credentials.ts";
 import { GLOBAL_ACCOUNT, HistoryStore } from "./history-store.ts";
 import type { PercentPoint } from "./history-store.ts";
@@ -27,12 +30,15 @@ import { buildChatUsage } from "./chat-usage.ts";
 import type { ChatUsage } from "./chat-usage.ts";
 import { buildLimitPattern, getPatternSince } from "./usage-patterns.ts";
 import { forecastLimit, getForecastWindow } from "./forecast.ts";
+import { applyPassedResets, getNextReset } from "./limit-window.ts";
 import type { Forecast } from "./forecast.ts";
 import type { LimitPattern, PatternPoint } from "./usage-patterns.ts";
 import { estimateSessionSplit, getSplitSince, getWeeklySplit } from "./usage-split.ts";
 import type { UsageSplit } from "./usage-split.ts";
 import { buildPaceAlert, checkPace } from "./pace-alert.ts";
 import type { PaceCheck, PaceLeads } from "./pace-alert.ts";
+import { buildModView } from "./mod-view.ts";
+import type { ModView } from "./mod-view.ts";
 import { createSessionState, measureSession } from "./session-measure.ts";
 import type { SessionRise, SessionState } from "./session-measure.ts";
 import {
@@ -57,17 +63,27 @@ const HEARTBEAT_INTERVAL = 30 * 1000;
 const PRUNE_INTERVAL = 24 * 60 * MINUTE;
 const STATUS_LINE_SAVE_GAP = MINUTE;
 const VIEW_VERSION = 1;
+const CACHE_FILE = "usage-cache.json";
+const MOD_FILE = "mod.json";
 const PATTERN_DAYS = 90;
 const TASK_ORIGIN_WINDOW = 10 * MINUTE;
 
 // Hooks give the core two seconds in all, so the lookup stops waiting before that
 const ORIGIN_TIMEOUT = 1500;
 
+// Checks just after a reset, so the server has started the new window
+const RESET_CHECK_DELAY = 5 * 1000;
+
+// Reading Claude Code's login file costs nothing, so a renewed one is noticed quickly
+const LOGIN_CHECK_INTERVAL = MINUTE;
+const OFFLINE_RETRY_INTERVAL = 2 * MINUTE;
+
 // A heartbeat gap this long means the computer slept
 const WAKE_GAP = 3 * HEARTBEAT_INTERVAL;
 
 export type UsageListener = (view: UsageView) => void;
 export type AlertListener = (alert: UsageAlert) => void;
+export type LoginRenewer = () => Promise<RenewalOutcomeValue>;
 export type OriginResolver = (originPid: number) => Promise<number[]>;
 
 export type StatusLineResult = {
@@ -133,6 +149,11 @@ export class UsageCore {
         return this.latest;
     }
 
+    // The latest limits as they stand now: one whose reset has passed since the last check is back at 0%
+    private getCurrentLimits(now: number): LimitReading[] {
+        return applyPassedResets(this.latest?.limits ?? [], now);
+    }
+
     private getHasUsageChanged(next: UsageReading): boolean {
         let hasChanged: boolean = this.latest == null || this.latest.limits.length != next.limits.length;
 
@@ -195,6 +216,7 @@ export class UsageCore {
     private backoffUntil: number = 0;
     private webSource: WebUsageSource | null = null;
     private isPolling: boolean = false;
+    private isWaitingForLogin: boolean = false;
     private lastClaudeCodeActivityAt: number | null = null;
     private lastPruneAt: number = 0;
 
@@ -230,6 +252,26 @@ export class UsageCore {
         }
 
         return interval;
+    }
+
+    // Sooner than usual at a reset, while Claude Code's login needs renewing, and while offline
+    private getNextPollDelay(now: number): number {
+        let delay: number = this.getPollInterval(now);
+        let nextReset: number | null = getNextReset(this.latest?.limits ?? [], now);
+        let isWebSignedIn: boolean = this.webSource != null && this.webSource.getIsSignedIn();
+
+        if (this.isWaitingForLogin && !isWebSignedIn) {
+            delay = Math.min(delay, LOGIN_CHECK_INTERVAL);
+        }
+        else if (this.staleReason == StaleReason.Offline) {
+            delay = Math.min(delay, OFFLINE_RETRY_INTERVAL);
+        }
+
+        if (nextReset != null) {
+            delay = Math.min(delay, (nextReset - now) + RESET_CHECK_DELAY);
+        }
+
+        return delay;
     }
 
     // On a 429, wait as long as the server asks, or double the wait up to 30 minutes
@@ -273,13 +315,20 @@ export class UsageCore {
         let login: ClaudeCodeLogin | null = await readClaudeCodeLogin();
         let reason: StaleReasonValue = StaleReason.NoLogin;
 
+        this.isWaitingForLogin = login == null || getIsLoginExpired(login, now);
+
         if (login != null && getIsLoginExpired(login, now)) {
             reason = StaleReason.LoginExpired;
+            this.renewLoginIfDue(now);
         }
-        else if (login != null && now < this.backoffUntil) {
+        else {
+            this.loginRenewal.reset();
+        }
+
+        if (login != null && !this.isWaitingForLogin && now < this.backoffUntil) {
             reason = StaleReason.RateLimited;
         }
-        else if (login != null) {
+        else if (login != null && !this.isWaitingForLogin) {
             let account: Account = await this.resolveAccount(login);
             let result: FetchResult = await fetchOAuthUsage(login.accessToken, path.join(this.dataDir, "debug"));
 
@@ -327,7 +376,50 @@ export class UsageCore {
         return reason;
     }
 
-    // Never refreshes the token: an expired login just marks the numbers stale until Claude Code renews it
+    private loginRenewer: LoginRenewer | null = null;
+    private loginRenewal: LoginRenewal = new LoginRenewal();
+
+    // The tray supplies this; it runs a claude command, which renews the login on its own
+    public setLoginRenewer(renewer: LoginRenewer): void {
+        this.loginRenewer = renewer;
+    }
+
+    public getLoginRenewalStatus(): RenewalStatusValue {
+        return this.loginRenewal.getStatus();
+    }
+
+    // Runs beside the poll, since the command can take a while, then checks again with the renewed login
+    private async renewLogin(): Promise<void> {
+        let outcome: RenewalOutcomeValue = RenewalOutcome.Ran;
+
+        try {
+            outcome = await this.loginRenewer!();
+        }
+        catch (error) {
+            console.error(`UsageCore: Couldn't have Claude Code renew its login: ${(error as Error).message}`);
+        }
+
+        this.loginRenewal.finish(outcome, Date.now());
+
+        if (!this.isStopped) {
+            await this.pollNow();
+        }
+    }
+
+    // Not needed while the claude.ai sign-in covers for an expired login
+    private renewLoginIfDue(now: number): void {
+        let isWebSignedIn: boolean = this.webSource != null && this.webSource.getIsSignedIn();
+        let isWanted: boolean = this.loginRenewer != null && this.settings.isLoginRenewalEnabled && !isWebSignedIn;
+
+        if (!isWanted) {
+            this.loginRenewal.reset();
+        }
+        else if (this.loginRenewal.tryBegin(now)) {
+            this.renewLogin();
+        }
+    }
+
+    // Never refreshes the token itself: an expired login marks the numbers stale until Claude Code renews it
     private async pollOnce(): Promise<void> {
         let now: number = Date.now();
         let reason: StaleReasonValue = StaleReason.NoLogin;
@@ -376,11 +468,12 @@ export class UsageCore {
             this.publish();
         }
 
-        this.schedulePoll(this.getPollInterval(Date.now()));
+        this.schedulePoll(this.getNextPollDelay(Date.now()));
     }
 
     // Electron calls this from powerMonitor; headless runs notice the heartbeat gap instead
     public onWake(): void {
+        this.loginRenewal.reset();
         this.pollNow();
     }
 
@@ -432,8 +525,10 @@ export class UsageCore {
             let states: Map<string, LimitAlertState> = this.store.getAlertStates(accountID);
             let inputs: LimitAlertInput[] = [];
 
-            for (let i = 0; i < this.latest.limits.length; i++) {
-                let limit: LimitReading = this.latest.limits[i]!;
+            let limits: LimitReading[] = this.getCurrentLimits(now);
+
+            for (let i = 0; i < limits.length; i++) {
+                let limit: LimitReading = limits[i]!;
 
                 if (this.getIsLimitShown(limit)) {
                     let rise: number = this.getChatRise(accountID, limit, states.get(limit.key), now);
@@ -504,7 +599,7 @@ export class UsageCore {
                 let limit: LimitReading = limits[i]!;
                 let split: UsageSplit | null = null;
 
-                if (limit.kind == LimitKind.WeeklyAll) {
+                if (limit.kind == LimitKind.WeeklyAll && limit.percent > 0) {
                     split = getWeeklySplit(surfaces);
                 }
                 else if (limit.kind == LimitKind.Session && limit.resetsAt != null) {
@@ -578,13 +673,7 @@ export class UsageCore {
     }
 
     private getShownLimits(): LimitReading[] {
-        let limits: LimitReading[] = [];
-
-        if (this.latest != null) {
-            limits = this.latest.limits.filter((limit) => this.getIsLimitShown(limit));
-        }
-
-        return limits;
+        return this.getCurrentLimits(Date.now()).filter((limit) => this.getIsLimitShown(limit));
     }
 
     // Null means no choice was made yet: the status line script then defers to an existing status line
@@ -611,11 +700,12 @@ export class UsageCore {
         if (this.account != null && this.latest != null) {
             if (this.store.getSession(sessionID) == null) {
                 let state: SessionState = createSessionState(sessionID, this.account.accountID,
-                                                             this.latest.limits, now);
+                                                             this.getCurrentLimits(now), now);
                 this.store.saveSession(state, now);
             }
 
-            context = formatSessionContext(this.getShownLimits(), isStatusLineHidden, now);
+            context = formatSessionContext(this.getShownLimits(), isStatusLineHidden,
+                                           this.getStaleReason(now) != StaleReason.None, this.lastCheckAt, now);
         }
 
         return context;
@@ -778,7 +868,10 @@ export class UsageCore {
         let reason: StaleReasonValue = this.staleReason;
         let isOld: boolean = this.lastCheckAt != null && (now - this.lastCheckAt) > (2 * this.getPollInterval(now));
 
-        if (reason == StaleReason.None && isOld) {
+        let hasReset: boolean = this.latest != null
+            && this.latest.limits.some((limit) => limit.resetsAt != null && limit.resetsAt <= now);
+
+        if (reason == StaleReason.None && (isOld || hasReset)) {
             reason = StaleReason.Old;
         }
 
@@ -787,27 +880,19 @@ export class UsageCore {
 
     private getLimitViews(): LimitView[] {
         let views: LimitView[] = [];
+        let limits: LimitReading[] = this.getShownLimits();
 
-        if (this.latest != null) {
-            for (let i = 0; i < this.latest.limits.length; i++) {
-                let limit: LimitReading = this.latest.limits[i]!;
-                let resetsAt: string | null = null;
+        for (let i = 0; i < limits.length; i++) {
+            let limit: LimitReading = limits[i]!;
 
-                if (limit.resetsAt != null) {
-                    resetsAt = new Date(limit.resetsAt).toISOString();
-                }
-
-                if (this.getIsLimitShown(limit)) {
-                    views.push({
-                        key: limit.key,
-                        kind: limit.kind,
-                        label: limit.label,
-                        percent: limit.percent,
-                        resetsAt: resetsAt,
-                        isActive: limit.isActive
-                    });
-                }
-            }
+            views.push({
+                key: limit.key,
+                kind: limit.kind,
+                label: limit.label,
+                percent: limit.percent,
+                resetsAt: this.toISO(limit.resetsAt),
+                isActive: limit.isActive
+            });
         }
 
         return views;
@@ -962,23 +1047,38 @@ export class UsageCore {
     }
 
     // Write to a temporary file first, so readers never see a half-written cache
-    private async writeCacheFile(view: UsageView): Promise<void> {
-        let cachePath: string = path.join(this.dataDir, "usage-cache.json");
+    private async writeFile(name: string, value: unknown): Promise<void> {
+        let cachePath: string = path.join(this.dataDir, name);
         let temporaryPath: string = `${cachePath}.${process.pid}.tmp`;
 
         try {
-            await fs.writeFile(temporaryPath, `${JSON.stringify(view, null, 4)}\n`);
+            await fs.writeFile(temporaryPath, `${JSON.stringify(value, null, 4)}\n`);
             await fs.rename(temporaryPath, cachePath);
         }
         catch (error) {
-            console.error(`UsageCore: Couldn't write the cache file: ${(error as Error).message}`);
+            console.error(`UsageCore: Couldn't write ${name}: ${(error as Error).message}`);
         }
+    }
+
+    private getModView(): ModView {
+        let now: number = Date.now();
+        let limits: LimitReading[] = this.getShownLimits();
+
+        return buildModView({
+            limits: limits,
+            forecasts: this.getForecasts(limits, now),
+            settings: this.settings,
+            isStale: this.getStaleReason(now) != StaleReason.None,
+            lastCheckAt: this.lastCheckAt,
+            now: now
+        });
     }
 
     private publish(): void {
         let view: UsageView = this.getView();
 
-        this.writeCacheFile(view);
+        this.writeFile(CACHE_FILE, view);
+        this.writeFile(MOD_FILE, this.getModView());
 
         for (let i = 0; i < this.listeners.length; i++) {
             try {
@@ -991,6 +1091,8 @@ export class UsageCore {
     }
 
     // ********** Lifecycle **********
+
+    private isStopped: boolean = false;
 
     // Restores the last good numbers first, so clients have something to show before the first poll ends
     public async start(): Promise<void> {
@@ -1008,6 +1110,11 @@ export class UsageCore {
     }
 
     public stop(): void {
+        this.isStopped = true;
+
+        // The mod hides itself while the app isn't running
+        rmSync(path.join(this.dataDir, MOD_FILE), { force: true });
+
         if (this.pollTimer != null) {
             clearTimeout(this.pollTimer);
         }

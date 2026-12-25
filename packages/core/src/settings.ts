@@ -41,12 +41,18 @@ export type Settings = {
     isPhonePushEnabled: boolean;
     ntfyTopic: string | null;
     isModEnabled: boolean;
+    isModFull: boolean;
+    isModContextShown: boolean;
+    modShowLevel: number;
+    modWarnLevel: number;
+    modUrgentLevel: number;
     isTouchBarMiniEnabled: boolean;
     isSubagentWarningEnabled: boolean;
     isStatusLineShown: boolean | null;
     isCreditsLineEnabled: boolean | null;
     isStartAtLoginEnabled: boolean;
     isUpdateCheckEnabled: boolean;
+    isLoginRenewalEnabled: boolean;
     dataSource: string;
 };
 
@@ -93,12 +99,18 @@ export const DEFAULT_SETTINGS: Settings = {
     isPhonePushEnabled: false,
     ntfyTopic: null,
     isModEnabled: true,
+    isModFull: false,
+    isModContextShown: true,
+    modShowLevel: 0,
+    modWarnLevel: 75,
+    modUrgentLevel: 90,
     isTouchBarMiniEnabled: false,
     isSubagentWarningEnabled: true,
     isStatusLineShown: null,
     isCreditsLineEnabled: null,
     isStartAtLoginEnabled: true,
     isUpdateCheckEnabled: true,
+    isLoginRenewalEnabled: true,
     dataSource: DataSource.ClaudeCodeFirst
 };
 
@@ -131,11 +143,12 @@ export function getAlertSettings(settings: Settings): AlertSettings {
 
 // ********** Checking Stored Values **********
 
-// Percentages the user can set: levels and sizes from 1 to 100, and the jump floor from 0
+// Percentages the user can set: levels and sizes from 1 to 100. The jump floor and the mod's show level start at 0,
+// which means always
 function getIsValidPercent(key: string, value: number): boolean {
     let minimum: number = 1;
 
-    if (key == "jumpFloor") {
+    if (key == "jumpFloor" || key == "modShowLevel") {
         minimum = 0;
     }
 

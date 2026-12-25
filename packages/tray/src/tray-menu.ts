@@ -1,4 +1,4 @@
-import { Menu, Tray } from "electron";
+import { Menu, screen, Tray } from "electron";
 import type { MenuItemConstructorOptions, Rectangle } from "electron";
 
 import type { Account, LevelSlot, LimitView, Settings, UsageCore, UsageView } from "@mcu/core";
@@ -59,27 +59,27 @@ const MAIN_TOGGLES: ToggleSpec[] = [
 
 const SETTINGS_TOGGLES: ToggleSpec[] = [
     {
-        label: "Usage line in Claude Code",
+        label: "Claude Code line",
         isChecked: (settings) => settings.isClaudeCodeLineEnabled,
         getChange: (isChecked) => ({ isClaudeCodeLineEnabled: isChecked })
     },
     {
-        label: "Usage line in Desktop chat",
+        label: "Desktop chat line",
         isChecked: (settings) => settings.isDesktopChatLineEnabled,
         getChange: (isChecked) => ({ isDesktopChatLineEnabled: isChecked })
     },
     {
-        label: "Fable in usage lines",
+        label: "Fable in lines",
         isChecked: (settings) => settings.isFableShown,
         getChange: (isChecked) => ({ isFableShown: isChecked })
     },
     {
-        label: "Heads up! in usage lines",
+        label: "Heads up!",
         isChecked: (settings) => settings.headsUpSlots.some((slot) => slot.isEnabled),
         getChange: (isChecked, settings) => ({ headsUpSlots: setAllSlots(settings.headsUpSlots, isChecked) })
     },
     {
-        label: "Quick Note for big tasks",
+        label: "Quick Notes",
         isChecked: (settings) => settings.isQuickNoteEnabled,
         getChange: (isChecked) => ({ isQuickNoteEnabled: isChecked })
     },
@@ -89,21 +89,47 @@ const SETTINGS_TOGGLES: ToggleSpec[] = [
         getChange: (isChecked) => ({ isPaceAlertEnabled: isChecked })
     },
     {
-        label: "Warn Claude before subagents",
+        label: "Subagent warning",
         isChecked: (settings) => settings.isSubagentWarningEnabled,
         getChange: (isChecked) => ({ isSubagentWarningEnabled: isChecked })
     },
     {
-        label: "Show My Claude Usage status line",
+        label: "Limits panel",
+        isChecked: (settings) => settings.isModEnabled,
+        getChange: (isChecked) => ({ isModEnabled: isChecked })
+    },
+    {
+        label: "Context panel",
+        isChecked: (settings) => settings.isModContextShown,
+        getChange: (isChecked) => ({ isModContextShown: isChecked })
+    },
+    {
+        label: "Status line",
         isChecked: (settings) => settings.isStatusLineShown === true,
         getChange: (isChecked) => ({ isStatusLineShown: isChecked })
     },
     {
-        label: "Check for updates daily",
+        label: "Daily update check",
         isChecked: (settings) => settings.isUpdateCheckEnabled,
         getChange: (isChecked) => ({ isUpdateCheckEnabled: isChecked })
     }
 ];
+
+// A menu's width from its longest item, a little over what Windows draws: about 7 pixels a character, plus the check
+// column, the arrow, and the edges. Windows opens a submenu on the left when there's no room on the right, as there
+// isn't beside a tray icon near the screen's edge
+const PIXELS_PER_CHARACTER = 7;
+const MENU_FRAME = 110;
+
+function estimateMenuWidth(items: MenuItemConstructorOptions[]): number {
+    let longest: number = 0;
+
+    for (let i = 0; i < items.length; i++) {
+        longest = Math.max(longest, (items[i]!.label ?? "").length);
+    }
+
+    return (longest * PIXELS_PER_CHARACTER) + MENU_FRAME;
+}
 
 export class TrayMenu {
     private core: UsageCore;
@@ -112,6 +138,8 @@ export class TrayMenu {
 
     // A left click opens the usage panel; a right click opens this menu
     private actions: TrayActions;
+    private menu: Menu | null = null;
+    private menuRoom: number = 0;
 
     public constructor(core: UsageCore, webSignIn: WebSignIn, iconPath: string, actions: TrayActions) {
         this.core = core;
@@ -119,6 +147,24 @@ export class TrayMenu {
         this.actions = actions;
         this.tray = new Tray(iconPath);
         this.tray.on("click", (_event, bounds) => actions.onLeftClick(bounds));
+        this.tray.on("right-click", () => this.openMenu());
+    }
+
+    // Opens the menu far enough from the screen's right edge that Settings opens on the right; on a Mac, or with room
+    // to spare, it opens at the icon as usual
+    public openMenu(): void {
+        if (this.menu != null) {
+            let bounds: Rectangle = this.tray.getBounds();
+            let area: Rectangle = screen.getDisplayNearestPoint({ x: bounds.x, y: bounds.y }).workArea;
+            let x: number = Math.min(bounds.x, area.x + area.width - this.menuRoom);
+
+            if (process.platform == "win32") {
+                this.tray.popUpContextMenu(this.menu, { x: Math.max(x, area.x), y: bounds.y });
+            }
+            else {
+                this.tray.popUpContextMenu(this.menu);
+            }
+        }
     }
 
     public getBounds(): Rectangle {
@@ -278,7 +324,7 @@ export class TrayMenu {
                 plan = ` (${account.plan.charAt(0).toUpperCase()}${account.plan.slice(1)})`;
             }
 
-            items.push({ label: `Signed in as ${account.email}${plan}`, enabled: false });
+            items.push({ label: `${account.email}${plan}`, enabled: false });
         }
 
         if (isWebSignedIn) {
@@ -321,7 +367,7 @@ export class TrayMenu {
 
     private buildCheckItem(): MenuItemConstructorOptions {
         let item: MenuItemConstructorOptions = {
-            label: "Check for updates…",
+            label: "Check for updates",
             click: () => this.actions.updateCheck.checkNow()
         };
 
@@ -354,7 +400,7 @@ export class TrayMenu {
             });
         }
 
-        return { label: "Limit shown in this menu", submenu: choices };
+        return { label: "Limit shown here", submenu: choices };
     }
 
     public refresh(): void {
@@ -384,7 +430,12 @@ export class TrayMenu {
             { label: "Exit", role: "quit" }
         ];
 
-        this.tray.setContextMenu(Menu.buildFromTemplate(template));
+        let settingsItem: MenuItemConstructorOptions | undefined = template.find((item) => item.label == "Settings");
+
+        // Kept rather than attached, so a right click can choose where it opens, with room for Settings beside it
+        this.menu = Menu.buildFromTemplate(template);
+        this.menuRoom = estimateMenuWidth(template)
+            + estimateMenuWidth((settingsItem?.submenu ?? []) as MenuItemConstructorOptions[]);
         this.tray.setToolTip(this.getTooltip(view));
     }
 }

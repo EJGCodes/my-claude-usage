@@ -11,6 +11,8 @@ export type { ClaudeCodeLogin } from "./credentials.ts";
 export { GLOBAL_ACCOUNT, HistoryStore } from "./history-store.ts";
 export type { PercentPoint } from "./history-store.ts";
 export { LocalAPI } from "./local-api.ts";
+export { RenewalOutcome, RenewalStatus } from "./login-renewal.ts";
+export type { RenewalOutcomeValue, RenewalStatusValue } from "./login-renewal.ts";
 export type { APIDetails } from "./local-api.ts";
 export { getClaudeAccountFile, getClaudeConfigDir, getDefaultDataDir } from "./paths.ts";
 export { DataSource, DEFAULT_SETTINGS, getAlertSettings, getEnabledLevels, mergeSettings } from "./settings.ts";

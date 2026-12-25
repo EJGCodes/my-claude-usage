@@ -79,7 +79,7 @@
     Function showDone
         Push $0
         Push $1
-        StrCpy $doneText "$doneText$\n$\nSelect OK to open it. It always runs in the tray."
+        StrCpy $doneText "$doneText$\n$\nIf Claude Desktop is open, restart it so its chat reconnects to My Claude Usage.$\n$\nSelect OK to open it. It always runs in the tray."
         System::Call 'kernel32::GetModuleHandleW(p 0) p .r0'
         System::Call 'comctl32::TaskDialog(p 0, p r0, w "My Claude Usage Setup", w "$doneTitle", w "$doneText", \
             i 1, p 103, p 0) i .r1'

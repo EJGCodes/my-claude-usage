@@ -8,6 +8,7 @@ import type { ClaudeCodeLogin, Settings } from "@mcu/core";
 import { APP_ID } from "./app-identity.ts";
 import { findAncestors } from "./focus-check.ts";
 import { removeIntegrations } from "./remove-integrations.ts";
+import { renewClaudeCodeLogin } from "./login-renewer.ts";
 import { Notifier } from "./notifier.ts";
 import { TrayMenu } from "./tray-menu.ts";
 import { SettingsWindow } from "./settings-window.ts";
@@ -57,6 +58,7 @@ async function startApp(): Promise<void> {
     await webSignIn.tryRefreshSignIn();
     core.setWebSource(webSignIn);
     core.setOriginResolver((originPid) => findAncestors(originPid));
+    core.setLoginRenewer(() => renewClaudeCodeLogin());
 
     if (await api.start()) {
         let setupWindow: SetupWindow = new SetupWindow(core, webSignIn, APP_DIR);
@@ -98,6 +100,10 @@ async function startApp(): Promise<void> {
 
         if (process.argv.includes("--test-toast")) {
             showTestToast(notifier, core);
+        }
+
+        if (process.argv.includes("--show-menu")) {
+            menu.openMenu();
         }
 
         if (process.argv.includes("--check-updates")) {

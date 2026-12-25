@@ -1,0 +1,8 @@
+{
+    "name": "plan-limits-tracker",
+    "version": "0.1.0",
+    "description": "Shows your plan limits above the prompt, from the My Claude Usage app. Unofficial and not affiliated with Anthropic",
+    "author": { "name": "My Claude Usage contributors" },
+    "license": "MIT",
+    "types": "./types/index.d.ts"
+}

@@ -29,6 +29,7 @@ type DesktopState = {
     isCurrent: boolean;
 };
 
+// The CLI entry and the mod report the same things
 type CliState = {
     isAvailable: boolean;
     isInstalled: boolean;
@@ -41,6 +42,8 @@ type SetupState = {
     claudeCode: ClaudeCodeState;
     desktop: DesktopState;
     cli: CliState;
+    mod: CliState;
+    contextMod: CliState;
     settings: Settings;
 };
 
@@ -192,6 +195,10 @@ function renderWhere(): void {
     let claudeCodeBox: HTMLInputElement = getElement<HTMLInputElement>("claudeCodeWanted");
     let desktopBox: HTMLInputElement = getElement<HTMLInputElement>("desktopWanted");
     let cliBox: HTMLInputElement = getElement<HTMLInputElement>("cliWanted");
+    let mod: CliState = state!.mod;
+    let modBox: HTMLInputElement = getElement<HTMLInputElement>("modWanted");
+    let contextMod: CliState = state!.contextMod;
+    let contextModBox: HTMLInputElement = getElement<HTMLInputElement>("contextModWanted");
     let isClaudeCodeCurrent: boolean = claudeCode.changes == "";
     let claudeCodeStatus: string = describeStatus(claudeCode.isInstalled, isClaudeCodeCurrent, claudeCode.isReadable,
                                                   "Claude Code's settings.json isn't valid JSON, so it's left alone.");
@@ -205,14 +212,24 @@ function renderWhere(): void {
         claudeCodeBox.checked = claudeCode.isReadable;
         desktopBox.checked = desktop.isReadable;
         cliBox.checked = cli.isAvailable;
+        modBox.checked = mod.isAvailable;
+
+        // The context panel starts off, unless it's already set up
+        contextModBox.checked = contextMod.isAvailable && contextMod.isInstalled;
     }
 
     claudeCodeBox.disabled = !claudeCode.isReadable;
     desktopBox.disabled = !desktop.isReadable;
     cliBox.disabled = !cli.isAvailable;
+    modBox.disabled = !mod.isAvailable;
+    contextModBox.disabled = !contextMod.isAvailable;
     setText("claudeCodeStatus", claudeCodeStatus);
     setText("desktopStatus", describeStatus(desktop.isInstalled, desktop.isCurrent, desktop.isReadable,
                                             "Claude Desktop's config isn't valid JSON, so it's left alone."));
+    setText("contextModStatus", describeStatus(contextMod.isInstalled, contextMod.isCurrent, contextMod.isAvailable,
+                                               "The claude command isn't installed, so this is skipped."));
+    setText("modStatus", describeStatus(mod.isInstalled, mod.isCurrent, mod.isAvailable,
+                                        "The claude command isn't installed, so this is skipped."));
     setText("cliStatus", describeStatus(cli.isInstalled, cli.isCurrent, cli.isAvailable,
                                         "The claude command isn't installed, so this is skipped."));
 }
@@ -221,7 +238,9 @@ async function applyIntegrations(): Promise<boolean> {
     let applied: SetupState | null = await bridge.apply({
         isClaudeCodeWanted: getElement<HTMLInputElement>("claudeCodeWanted").checked,
         isDesktopWanted: getElement<HTMLInputElement>("desktopWanted").checked,
-        isCliWanted: getElement<HTMLInputElement>("cliWanted").checked
+        isCliWanted: getElement<HTMLInputElement>("cliWanted").checked,
+        isModWanted: getElement<HTMLInputElement>("modWanted").checked,
+        isContextModWanted: getElement<HTMLInputElement>("contextModWanted").checked
     });
 
     if (applied != null) {
@@ -382,7 +401,13 @@ function attachListeners(): void {
         });
     }
 
-    let integrationBoxes: string[] = ["claudeCodeWanted", "desktopWanted", "cliWanted"];
+    let integrationBoxes: string[] = [
+        "claudeCodeWanted",
+        "desktopWanted",
+        "cliWanted",
+        "modWanted",
+        "contextModWanted"
+    ];
 
     for (let i = 0; i < integrationBoxes.length; i++) {
         getElement(integrationBoxes[i]!).addEventListener("change", () => {

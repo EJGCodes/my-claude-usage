@@ -1,0 +1,9 @@
+{
+    "name": "mcu",
+    "description": "Comes with the My Claude Usage app. Unofficial and not affiliated with Anthropic",
+    "owner": { "name": "My Claude Usage contributors" },
+    "plugins": [
+        { "name": "plan-limits-tracker", "source": "./plan-limits-tracker" },
+        { "name": "context-tracker", "source": "./context-tracker" }
+    ]
+}

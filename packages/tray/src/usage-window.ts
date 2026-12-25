@@ -6,6 +6,7 @@ import type { Rectangle } from "electron";
 import { formatResetPhrase } from "@mcu/core";
 import type { ChatUsage, LimitUsage, LimitView, Settings, UsageCore, UsageView } from "@mcu/core";
 
+import { describeLoginHelp } from "./login-help.ts";
 import { getThemeBackground, loadThemedPage } from "./window-theme.ts";
 
 // The usage panel that opens above the tray icon on a left click
@@ -30,6 +31,7 @@ export type PanelData = {
     limits: PanelLimit[];
     lastCheck: string | null;
     isStale: boolean;
+    loginHelp: string | null;
     theme: string;
 };
 
@@ -112,7 +114,13 @@ export class UsageWindow {
             lastCheck = usage.lastCheck;
         }
 
-        return { limits: limits, lastCheck: lastCheck, isStale: view.isStale, theme: settings.theme };
+        return {
+            limits: limits,
+            lastCheck: lastCheck,
+            isStale: view.isStale,
+            loginHelp: describeLoginHelp(view.staleReason, this.core.getLoginRenewalStatus()),
+            theme: settings.theme
+        };
     }
 
     public sendData(): void {

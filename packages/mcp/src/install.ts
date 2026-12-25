@@ -6,12 +6,16 @@ import path from "node:path";
 import { toForwardSlashes } from "@mcu/core/paths";
 import type { ScriptRuntime } from "@mcu/core/paths";
 
+import { findClaudeCommand } from "./claude-command.ts";
+
 // Adds the My Claude Usage MCP server to Claude Desktop's config and to Claude Code's user settings, or removes it
 
 export const SERVER_NAME = "my-claude-usage";
 
 const SERVER_SCRIPT = "mcu-mcp.js";
 const CLI_TIMEOUT = 30000;
+
+export { findClaudeCommand };
 
 type JSONObject = Record<string, unknown>;
 
@@ -29,7 +33,7 @@ export type CliEntryStatus = {
     isCurrent: boolean;
 };
 
-type ClaudeResult = {
+export type ClaudeResult = {
     code: number | null;
     output: string;
 };
@@ -183,11 +187,11 @@ export function removeDesktopEntry(): boolean {
 
 // ********** Claude Code CLI **********
 
-// Runs the claude command; the code is null when it isn't installed or doesn't answer
-function runClaude(args: string[]): Promise<ClaudeResult> {
+// Runs the claude command found at this path. npm's version on Windows is a .cmd file, which only runs through a
+// shell, so everything is quoted
+function runCommand(commandPath: string, args: string[]): Promise<ClaudeResult> {
     return new Promise((resolve) => {
-        // On Windows claude is a .cmd file, which only runs through a shell; every argument is quoted
-        let command: string = ["claude", ...args.map((arg) => `"${arg.replace(/"/g, "")}"`)].join(" ");
+        let command: string = [commandPath, ...args].map((part) => `"${part.replace(/"/g, "")}"`).join(" ");
 
         execFile(command, { shell: true, timeout: CLI_TIMEOUT, windowsHide: true }, (error, stdout) => {
             let code: number | null = 0;
@@ -202,6 +206,24 @@ function runClaude(args: string[]): Promise<ClaudeResult> {
             resolve({ code: code, output: stdout });
         });
     });
+}
+
+// The code is null when claude isn't installed or doesn't answer
+export async function runClaude(args: string[]): Promise<ClaudeResult> {
+    let commandPath: string | null = findClaudeCommand();
+    let result: ClaudeResult = { code: null, output: "" };
+
+    if (commandPath != null) {
+        result = await runCommand(commandPath, args);
+    }
+
+    return result;
+}
+
+// Any command that connects makes Claude Code renew its own expired login; this one only looks up our own entry, so it
+// changes nothing. The app never touches the login itself
+export async function askClaudeCodeToRenewLogin(): Promise<void> {
+    await runClaude(["mcp", "get", SERVER_NAME]);
 }
 
 export async function getCliEntryStatus(runtime: ScriptRuntime): Promise<CliEntryStatus> {

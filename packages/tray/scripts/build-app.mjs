@@ -21,6 +21,8 @@ const ENTRY_POINTS = {
     "mcu-mcp": path.join(PACKAGES_DIR, "mcp", "dist", "mcu-mcp.js")
 };
 
+// The mods' folders and files that Claude Code reads; their tests stay behind
+const MOD_FILTER = (filePath) => !filePath.split(path.sep).includes("tests");
 const SHIPPED_SCRIPTS = ["get-ancestors.ps1", "is-focused.ps1"];
 
 // Icon sets the app copies files from, so no bundle mentions them
@@ -141,6 +143,8 @@ function copyAppFiles() {
     fs.cpSync(path.join(TRAY_DIR, "ui"), path.join(APP_DIR, "ui"), { recursive: true });
     fs.cpSync(path.join(TRAY_DIR, "assets"), path.join(APP_DIR, "assets"), { recursive: true });
     fs.mkdirSync(path.join(APP_DIR, "scripts"), { recursive: true });
+
+    fs.cpSync(path.join(PACKAGES_DIR, "mod"), path.join(APP_DIR, "mod"), { recursive: true, filter: MOD_FILTER });
 
     for (let i = 0; i < SHIPPED_SCRIPTS.length; i++) {
         fs.copyFileSync(path.join(TRAY_DIR, "scripts", SHIPPED_SCRIPTS[i]),

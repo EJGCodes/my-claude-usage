@@ -189,6 +189,49 @@
                 <h2 id="claudeCodeHeading" class="section-title">Claude Code</h2>
 
                 <div class="subsection">
+                    <h3 class="subsection-title">Above the prompt</h3>
+                    <div class="option">
+                        <label class="check-row">
+                            <input type="checkbox" data-setting="isModEnabled" />
+                            <span class="row-label">Limits panel</span>
+                        </label>
+                        <p class="row-hint">Each limit with its bar, above the prompt in the terminal and the Desktop
+                            app's Code tab. /limits-panel there turns it on or off too. Needs the Plan Limits
+                            Tracker mod, which setup installs.</p>
+                    </div>
+                    <div class="option">
+                        <label class="check-row">
+                            <input type="checkbox" data-setting="isModFull" />
+                            <span class="row-label">Include reset times and your pace</span>
+                        </label>
+                        <p class="row-hint">Adds a second line when a limit is on pace to run out early.</p>
+                    </div>
+                    <div class="option">
+                        <label class="check-row">
+                            <input type="checkbox" data-setting="isModContextShown" />
+                            <span class="row-label">Context panel</span>
+                        </label>
+                        <p class="row-hint">What fills the context window, in the Claude app's colors, with each
+                            category named under it. /context-panel turns it on or off too. Needs the Context
+                            Tracker mod, which setup installs.</p>
+                    </div>
+                    <div class="option option-plain">
+                        <p class="row-label group-label">Show the limits panel once a limit reaches</p>
+                        <div data-number="modShowLevel" data-name="Level that shows the row" data-min="0"></div>
+                        <p class="row-hint">0% shows it all the time.</p>
+                    </div>
+                    <div class="option option-plain">
+                        <p class="row-label group-label">Turn a bar yellow at</p>
+                        <div data-number="modWarnLevel" data-name="Yellow level"></div>
+                    </div>
+                    <div class="option option-plain">
+                        <p class="row-label group-label">Turn a bar red at</p>
+                        <div data-number="modUrgentLevel" data-name="Red level"></div>
+                        <p class="row-hint">Below both levels, bars are Claude orange.</p>
+                    </div>
+                </div>
+
+                <div class="subsection">
                     <h3 class="subsection-title">Subagents</h3>
                     <div class="option">
                         <label class="check-row">
@@ -277,6 +320,15 @@
                         <p class="row-hint">The backup covers times when Claude Code isn't signed in, its login has
                             expired, or the usage service is busy.</p>
                     </fieldset>
+                    <div class="option">
+                        <label class="check-row">
+                            <input type="checkbox" data-setting="isLoginRenewalEnabled" />
+                            <span class="row-label">Have Claude Code renew its login when it expires</span>
+                        </label>
+                        <p class="row-hint">Runs a harmless claude command in the background, and Claude Code does the
+                            rest. Needs the claude command installed. Skipped while you're signed in to claude.ai
+                            here.</p>
+                    </div>
                 </div>
 
                 <div class="subsection">
@@ -304,7 +356,8 @@
                     <h3 class="subsection-title">File changes</h3>
                     <div class="option option-plain">
                         <p class="row-hint">What setup adds to Claude's files when those choices are on. Turning them
-                            off in setup, or uninstalling the app, takes it out again.</p>
+                            off in setup, or uninstalling the app, takes it out again. The mods are added with Claude
+                            Code's own plugin commands.</p>
                         <details class="changes">
                             <summary>Show the changes to Claude Code's settings</summary>
                             <pre id="claudeCodeChanges" class="changes-text"></pre>

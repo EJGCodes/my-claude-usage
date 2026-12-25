@@ -355,7 +355,8 @@ export function formatStatusLine(limits: LimitReading[], isStale: boolean, lastC
 // ********** Session Context **********
 
 // Background for Claude at session start; it isn't a notification and isn't shown to the user
-export function formatSessionContext(limits: LimitReading[], isStatusLineHidden: boolean, now: number): string {
+export function formatSessionContext(limits: LimitReading[], isStatusLineHidden: boolean, isStale: boolean,
+                                     lastCheckAt: number | null, now: number): string {
     let sorted: LimitReading[] = sortForLine(limits);
     let parts: string[] = [];
     let context: string = "";
@@ -373,6 +374,11 @@ export function formatSessionContext(limits: LimitReading[], isStatusLineHidden:
     context = `My Claude Usage (an unofficial usage tracker) reports the user's plan limits: ${parts.join("; ")}. `
         + "This is background for answering questions about usage, limits, or reset times. Don't bring usage up "
         + "otherwise; when it matters, My Claude Usage shows the user its own line after your reply.";
+
+    if (isStale && lastCheckAt != null) {
+        context = `${context} These numbers were last checked at ${formatTime(lastCheckAt, now)} and may be `
+            + "higher now.";
+    }
 
     if (isStatusLineHidden) {
         context = `${context} If the user asks why the My Claude Usage status line isn't showing: another status `

@@ -79,6 +79,18 @@ body {
     margin-top: var(--space-1);
 }
 
+/* Says how to get fresh numbers when the login is the problem */
+.login-help {
+    margin-top: var(--space-4);
+    padding: var(--space-3);
+    border: 1px solid var(--border);
+
+    font-size: 0.8125rem;
+
+    background: var(--hover);
+    border-radius: var(--radius-medium);
+}
+
 /* ********** Footer ********** */
 
 .panel-footer {

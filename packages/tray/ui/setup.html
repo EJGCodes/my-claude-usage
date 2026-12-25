@@ -50,8 +50,9 @@
                 </div>
                 <div id="backupSignIn" class="choice" hidden="hidden">
                     <button id="signInBackup" class="text-button" type="button">Also sign in to claude.ai</button>
-                    <p class="row-hint">Optional. A backup for when Claude Code isn't signed in or its usage service
-                        is busy.</p>
+                    <p class="row-hint">Recommended if you mostly use the Claude desktop app. Claude Code's login
+                        expires after a few hours unless you use it in a terminal, and this keeps your numbers
+                        up to date.</p>
                 </div>
                 <p id="webSignedIn" class="status-text" hidden="hidden">Signed in to claude.ai in My Claude Usage.</p>
                 <p id="signInMessage" class="notice-text" aria-live="polite" hidden="hidden"></p>
@@ -70,6 +71,26 @@
                     <p class="row-hint">Adds a status line and three hooks to Claude Code's settings, so a line can
                         appear under Claude's replies in the terminal and the Desktop app's Code tab.</p>
                     <p id="claudeCodeStatus" class="row-hint status-hint"></p>
+                </div>
+
+                <div class="option">
+                    <label class="check-row">
+                        <input id="modWanted" type="checkbox" />
+                        <span class="row-label">Limits panel in Claude Code</span>
+                    </label>
+                    <p class="row-hint">Installs the Plan Limits Tracker mod, so your limits are always in view in the
+                        terminal and the Desktop app's Code tab. New sessions show it.</p>
+                    <p id="modStatus" class="row-hint status-hint"></p>
+                </div>
+
+                <div class="option">
+                    <label class="check-row">
+                        <input id="contextModWanted" type="checkbox" />
+                        <span class="row-label">Context panel in Claude Code</span>
+                    </label>
+                    <p class="row-hint">Installs the Context Tracker mod, which shows what fills the context window,
+                        in the same places. Off unless you turn it on.</p>
+                    <p id="contextModStatus" class="row-hint status-hint"></p>
                 </div>
 
                 <div class="option">
