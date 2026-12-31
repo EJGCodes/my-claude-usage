@@ -120,6 +120,7 @@ label {
    its row as below */
 .copy-area {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
@@ -218,6 +219,30 @@ label {
 .switch:focus-visible {
     outline: 2px solid var(--focus);
     outline-offset: 2px;
+}
+
+/* ********** Pinned ********** */
+
+/* A pinned panel shows only the limits: the pin takes the theme button's place, and the Copy usage row, the settings
+   button, and the lines between sections go; "Last checked" stays when there's something to say. Snapped into a
+   corner, it has no outline at all */
+.is-pinned #themeToggle,
+.is-pinned #copyArea,
+.is-pinned #settingsButton {
+    display: none;
+}
+
+.is-pinned.is-snapped {
+    border-width: 0;
+}
+
+.is-pinned .panel-footer {
+    padding-top: 0;
+    border-top: none;
+}
+
+.is-pinned .panel-footer:has(#lastCheck:empty) {
+    display: none;
 }
 
 /* ********** Footer ********** */

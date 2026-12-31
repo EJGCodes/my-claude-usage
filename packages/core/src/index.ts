@@ -15,7 +15,15 @@ export { RenewalOutcome, RenewalStatus } from "./login-renewal.ts";
 export type { RenewalOutcomeValue, RenewalStatusValue } from "./login-renewal.ts";
 export type { APIDetails } from "./local-api.ts";
 export { getClaudeAccountFile, getClaudeConfigDir, getDefaultDataDir } from "./paths.ts";
-export { DataSource, DEFAULT_SETTINGS, getAlertSettings, getEnabledLevels, mergeSettings } from "./settings.ts";
+export {
+    DataSource,
+    DEFAULT_SETTINGS,
+    getAlertSettings,
+    getEnabledLevels,
+    MAX_PANEL_WIDTH,
+    mergeSettings,
+    MIN_PANEL_WIDTH
+} from "./settings.ts";
 export type { LevelSlot, PanelPosition, Settings } from "./settings.ts";
 export { mergeStatusLine, parseStatusLineLimits } from "./status-line-input.ts";
 export type { StatusLineLimit } from "./status-line-input.ts";

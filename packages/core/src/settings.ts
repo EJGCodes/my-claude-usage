@@ -65,6 +65,8 @@ export type Settings = {
     isPanelPinned: boolean;
     isPanelOnTop: boolean;
     panelPosition: PanelPosition | null;
+    // The usage panel's width, set by dragging its sides; its height always follows what it shows
+    panelWidth: number;
     isLoginRenewalEnabled: boolean;
     dataSource: string;
 };
@@ -74,6 +76,10 @@ const MAX_LEAD = 7 * 24 * 60 * 60 * 1000;
 
 // Long enough for any key combination Electron accepts
 const MAX_SHORTCUT = 60;
+
+// How narrow and wide the usage panel can be dragged, in pixels
+export const MIN_PANEL_WIDTH = 280;
+export const MAX_PANEL_WIDTH = 640;
 
 export const DataSource = {
     ClaudeCodeFirst: "claudeCodeFirst",
@@ -130,6 +136,7 @@ export const DEFAULT_SETTINGS: Settings = {
     isPanelPinned: false,
     isPanelOnTop: true,
     panelPosition: null,
+    panelWidth: 340,
     isLoginRenewalEnabled: true,
     dataSource: DataSource.ClaudeCodeFirst
 };
@@ -221,6 +228,9 @@ function getIsValidValue(key: string, value: unknown, defaultValue: unknown): bo
     }
     else if (isSameType && key.startsWith("paceLead")) {
         isValid = getIsValidLead(value as number);
+    }
+    else if (key == "panelWidth") {
+        isValid = typeof value === "number" && value >= MIN_PANEL_WIDTH && value <= MAX_PANEL_WIDTH;
     }
     else if (key == "panelPosition") {
         isValid = getIsValidPosition(value);

@@ -174,5 +174,7 @@ describe("pinned panel settings", () => {
         assert.equal(mergeSettings({ panelPosition: 5 }).panelPosition, null);
         assert.equal(mergeSettings({}).isPanelPinned, false);
         assert.equal(mergeSettings({}).isPanelOnTop, true);
+        assert.equal(mergeSettings({ panelWidth: 420 }).panelWidth, 420);
+        assert.equal(mergeSettings({ panelWidth: 2000 }).panelWidth, 340);
     });
 });

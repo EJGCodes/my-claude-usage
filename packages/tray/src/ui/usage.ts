@@ -15,6 +15,7 @@ type PanelData = {
     hasFable: boolean;
     isFableShown: boolean;
     isPinned: boolean;
+    edges: string[];
     lastCheck: string | null;
     isStale: boolean;
     loginHelp: string | null;
@@ -200,12 +201,21 @@ function renderPin(isPinned: boolean): void {
     button.setAttribute("aria-pressed", String(isPinned));
     button.setAttribute("aria-label", label);
     button.title = label;
+
+    // A pinned panel trims down to the limits: see .is-pinned in usage.css
+    document.body.classList.toggle("is-pinned", isPinned);
+}
+
+// Snapped into a corner (the screen edges it touches are listed), the panel drops its outline: see usage.css
+function renderEdges(edges: string[]): void {
+    document.body.classList.toggle("is-snapped", edges.length > 0);
 }
 
 function togglePin(): void {
     let isPinned: boolean = getElement("pinButton").getAttribute("aria-pressed") != "true";
 
     renderPin(isPinned);
+    fitWindow();
     bridge.setPinned(isPinned);
 }
 
@@ -245,8 +255,10 @@ function toggleTheme(): void {
 
 // ********** Lifecycle **********
 
+// The content's own height, borders included: the page's scroll height never drops below the window's, so the panel
+// could grow but never shrink back, such as after Fable is hidden
 function fitWindow(): void {
-    bridge.setHeight(document.documentElement.scrollHeight);
+    bridge.setHeight(Math.ceil(document.body.getBoundingClientRect().height));
 }
 
 function render(data: PanelData): void {
@@ -258,6 +270,7 @@ function render(data: PanelData): void {
     renderLimits(data);
     renderLastCheck(data);
     renderPin(data.isPinned);
+    renderEdges(data.edges);
 
     // Measured right away, not on the next frame: a panel that's still hidden while it opens may not draw frames
     fitWindow();
@@ -279,5 +292,7 @@ getElement("fableSwitch").addEventListener("change", (event) => {
     bridge.setFableShown((event.target as HTMLInputElement).checked);
 });
 getElement("themeToggle").addEventListener("click", () => toggleTheme());
+// The content reflows as the panel is made wider or narrower, so its height is reported whenever it changes
+new ResizeObserver(() => fitWindow()).observe(document.body);
 bridge.onPanel((data) => render(data));
 bridge.ready();
