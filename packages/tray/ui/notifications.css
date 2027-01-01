@@ -1,0 +1,35 @@
+/* The Notifications window: the settings window's look, with fewer controls */
+
+/* The levels sit side by side as checkboxes, indented under their label */
+.level-group {
+    margin: 0;
+    padding: 0;
+    border: none;
+}
+
+.level-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-4);
+
+    padding-left: 1.75rem;
+}
+
+.level-group:disabled {
+    opacity: 0.5;
+}
+
+.pause-status {
+    padding-left: 0;
+}
+
+.pause-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
+.pause-buttons .text-button,
+.settings-section > .text-button {
+    margin: 0;
+}

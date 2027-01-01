@@ -224,15 +224,31 @@ label {
 /* ********** Pinned ********** */
 
 /* A pinned panel shows only the limits: the pin takes the theme button's place, and the Copy usage row, the settings
-   button, and the lines between sections go; "Last checked" stays when there's something to say. Snapped into a
-   corner, it has no outline at all */
+   button, and the lines between sections go; "Last checked" stays when there's something to say. Pinned or not, a
+   side lying on a screen edge, such as the taskbar's, has no outline, and snapped into a corner it has none at all */
 .is-pinned #themeToggle,
 .is-pinned #copyArea,
 .is-pinned #settingsButton {
     display: none;
 }
 
-.is-pinned.is-snapped {
+.edge-top {
+    border-top-width: 0;
+}
+
+.edge-bottom {
+    border-bottom-width: 0;
+}
+
+.edge-left {
+    border-left-width: 0;
+}
+
+.edge-right {
+    border-right-width: 0;
+}
+
+.is-snapped {
     border-width: 0;
 }
 

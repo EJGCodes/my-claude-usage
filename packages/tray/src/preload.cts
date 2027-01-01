@@ -25,6 +25,17 @@ contextBridge.exposeInMainWorld("mcuSetup", {
     finish: () => ipcRenderer.invoke("mcu:setup:finish")
 });
 
+// For the Notifications window; the main process only answers these when they come from that window
+contextBridge.exposeInMainWorld("mcuNotifications", {
+    get: () => ipcRenderer.invoke("mcu:notifications:get"),
+    update: (changes: Record<string, unknown>) => ipcRenderer.invoke("mcu:notifications:update", changes),
+    pause: (length: string | null) => ipcRenderer.invoke("mcu:notifications:pause", length),
+    openSettings: () => ipcRenderer.invoke("mcu:notifications:open-settings"),
+    onChanged: (listener: (data: unknown) => void) => {
+        ipcRenderer.on("mcu:notifications:changed", (_event: unknown, data: unknown) => listener(data));
+    }
+});
+
 // For the settings window; the main process only answers these when they come from that window
 contextBridge.exposeInMainWorld("mcuSettings", {
     get: () => ipcRenderer.invoke("mcu:settings:get"),

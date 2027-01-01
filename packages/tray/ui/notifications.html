@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en" class="theme-light">
+    <head>
+        <meta charset="utf-8" />
+        <meta http-equiv="Content-Security-Policy"
+              content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'" />
+        <title>My Claude Usage - Notifications</title>
+        <script src="theme-start.js"></script>
+        <link rel="stylesheet" href="base.css" />
+        <link rel="stylesheet" href="settings.css" />
+        <link rel="stylesheet" href="notifications.css" />
+    </head>
+    <body>
+        <header class="settings-header">
+            <h1 class="settings-title">Notifications</h1>
+        </header>
+
+        <main class="settings-main">
+            <section class="settings-section" aria-labelledby="alertsHeading">
+                <h2 id="alertsHeading" class="subsection-title">Alerts</h2>
+                <div class="option">
+                    <label class="check-row">
+                        <input id="toastsEnabled" type="checkbox" />
+                        <span class="row-label">Desktop notifications</span>
+                    </label>
+                </div>
+                <fieldset id="levelGroup" class="option level-group">
+                    <legend class="row-label group-label">Notify when a limit passes</legend>
+                    <div id="levelList" class="level-list"></div>
+                </fieldset>
+                <div class="option">
+                    <label class="check-row">
+                        <input id="paceEnabled" type="checkbox" />
+                        <span class="row-label">Warn before a limit runs out</span>
+                    </label>
+                </div>
+                <div class="option">
+                    <label class="check-row">
+                        <input id="quietEnabled" type="checkbox" />
+                        <span id="quietLabel" class="row-label">Quiet hours</span>
+                    </label>
+                </div>
+            </section>
+
+            <section class="settings-section" aria-labelledby="pauseHeading">
+                <h2 id="pauseHeading" class="subsection-title">Pause</h2>
+                <p id="pauseStatus" class="row-hint pause-status" aria-live="polite">Notifications are on.</p>
+                <div id="pauseButtons" class="pause-buttons">
+                    <button class="text-button" type="button" data-pause="hour">For 1 hour</button>
+                    <button class="text-button" type="button" data-pause="tomorrow">Until tomorrow</button>
+                    <button class="text-button" type="button" data-pause="forever">Until I turn them back on</button>
+                </div>
+                <button id="resumeButton" class="text-button" type="button" hidden="hidden">Resume
+                    notifications</button>
+            </section>
+
+            <section class="settings-section">
+                <button id="openSettings" class="text-button" type="button">More options in Settings</button>
+                <p class="row-hint">Change the levels, quiet hours, and pace alert timing there.</p>
+            </section>
+        </main>
+
+        <script type="module" src="../dist/ui/notifications.js"></script>
+    </body>
+</html>

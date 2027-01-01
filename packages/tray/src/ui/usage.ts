@@ -16,6 +16,7 @@ type PanelData = {
     isFableShown: boolean;
     isPinned: boolean;
     edges: string[];
+    isSnapped: boolean;
     lastCheck: string | null;
     isStale: boolean;
     loginHelp: string | null;
@@ -206,9 +207,16 @@ function renderPin(isPinned: boolean): void {
     document.body.classList.toggle("is-pinned", isPinned);
 }
 
-// Snapped into a corner (the screen edges it touches are listed), the panel drops its outline: see usage.css
-function renderEdges(edges: string[]): void {
-    document.body.classList.toggle("is-snapped", edges.length > 0);
+// Sides lying on a screen edge, such as the taskbar's, drop their outline, and a panel snapped into a corner drops
+// it all: see usage.css
+function renderEdges(edges: string[], isSnapped: boolean): void {
+    let sides: string[] = ["top", "bottom", "left", "right"];
+
+    for (let i = 0; i < sides.length; i++) {
+        document.body.classList.toggle(`edge-${sides[i]}`, edges.includes(sides[i]!));
+    }
+
+    document.body.classList.toggle("is-snapped", isSnapped);
 }
 
 function togglePin(): void {
@@ -270,7 +278,7 @@ function render(data: PanelData): void {
     renderLimits(data);
     renderLastCheck(data);
     renderPin(data.isPinned);
-    renderEdges(data.edges);
+    renderEdges(data.edges, data.isSnapped);
 
     // Measured right away, not on the next frame: a panel that's still hidden while it opens may not draw frames
     fitWindow();

@@ -1,123 +1,32 @@
 import { Menu, screen, Tray } from "electron";
 import type { MenuItemConstructorOptions, Rectangle } from "electron";
 
-import type { Account, LevelSlot, LimitView, Settings, UsageCore, UsageView } from "@mcu/core";
+import type { Account, LimitView, Settings, UsageCore, UsageView } from "@mcu/core";
 
 import { applySettingChanges } from "./app-settings.ts";
 import { chooseAutomaticLimit, getIsFable } from "./limit-choice.ts";
-import { getIsPaused } from "./notifier.ts";
 import { getNeedsSignIn } from "./sign-in-need.ts";
 import type { UpdateCheck } from "./update-check.ts";
 import { SignInResult } from "./web-sign-in.ts";
 import type { WebSignIn } from "./web-sign-in.ts";
 
-// The tray icon and its menu: usage at a glance, quick toggles, pause, account, & quit
+// The tray icon and its menu: usage at a glance, four options (start at login, the Notifications and Settings
+// windows, and checking for updates), account, & quit
 
-const HOUR = 60 * 60 * 1000;
 const BAR_SEGMENTS = 20;
 const BAR_STEP = 100 / BAR_SEGMENTS;
 const BAR_FILLED = "▰";
 const BAR_EMPTY = "▱";
-// The menu switches every "Heads up!" level on or off together, keeping each level's value
-function setAllSlots(slots: LevelSlot[], isEnabled: boolean): LevelSlot[] {
-    return slots.map((slot) => ({ level: slot.level, isEnabled: isEnabled }));
-}
-
 // What the tray hands off to the app's windows
 export type TrayActions = {
     onLeftClick: (bounds: Rectangle) => void;
     onOpenSettings: () => void;
-    onRunSetup: () => void;
+    onOpenNotifications: () => void;
     updateCheck: UpdateCheck;
 };
 
-type ToggleSpec = {
-    label: string;
-    isChecked: (settings: Settings) => boolean;
-    getChange: (isChecked: boolean, settings: Settings) => Partial<Settings>;
-};
-
-// Each toggle is the same stored setting as in the settings window, so either place updates the other.
-// These three stay at the top of the menu; the rest sit under Settings
-const MAIN_TOGGLES: ToggleSpec[] = [
-    {
-        label: "Check usage after every chat reply",
-        isChecked: (settings) => settings.isDesktopChatAutoCheckEnabled,
-        getChange: (isChecked) => ({ isDesktopChatAutoCheckEnabled: isChecked })
-    },
-    {
-        label: "Desktop notifications",
-        isChecked: (settings) => settings.isTrayToastEnabled,
-        getChange: (isChecked) => ({ isTrayToastEnabled: isChecked })
-    },
-    {
-        label: "Start at login",
-        isChecked: (settings) => settings.isStartAtLoginEnabled,
-        getChange: (isChecked) => ({ isStartAtLoginEnabled: isChecked })
-    }
-];
-
-const SETTINGS_TOGGLES: ToggleSpec[] = [
-    {
-        label: "Claude Code line",
-        isChecked: (settings) => settings.isClaudeCodeLineEnabled,
-        getChange: (isChecked) => ({ isClaudeCodeLineEnabled: isChecked })
-    },
-    {
-        label: "Desktop chat line",
-        isChecked: (settings) => settings.isDesktopChatLineEnabled,
-        getChange: (isChecked) => ({ isDesktopChatLineEnabled: isChecked })
-    },
-    {
-        label: "Fable in lines",
-        isChecked: (settings) => settings.isFableShown,
-        getChange: (isChecked) => ({ isFableShown: isChecked })
-    },
-    {
-        label: "Heads up!",
-        isChecked: (settings) => settings.headsUpSlots.some((slot) => slot.isEnabled),
-        getChange: (isChecked, settings) => ({ headsUpSlots: setAllSlots(settings.headsUpSlots, isChecked) })
-    },
-    {
-        label: "Quick Notes",
-        isChecked: (settings) => settings.isQuickNoteEnabled,
-        getChange: (isChecked) => ({ isQuickNoteEnabled: isChecked })
-    },
-    {
-        label: "Pace alerts",
-        isChecked: (settings) => settings.isPaceAlertEnabled,
-        getChange: (isChecked) => ({ isPaceAlertEnabled: isChecked })
-    },
-    {
-        label: "Subagent warning",
-        isChecked: (settings) => settings.isSubagentWarningEnabled,
-        getChange: (isChecked) => ({ isSubagentWarningEnabled: isChecked })
-    },
-    {
-        label: "Limits panel",
-        isChecked: (settings) => settings.isModEnabled,
-        getChange: (isChecked) => ({ isModEnabled: isChecked })
-    },
-    {
-        label: "Context panel",
-        isChecked: (settings) => settings.isModContextShown,
-        getChange: (isChecked) => ({ isModContextShown: isChecked })
-    },
-    {
-        label: "Status line",
-        isChecked: (settings) => settings.isStatusLineShown === true,
-        getChange: (isChecked) => ({ isStatusLineShown: isChecked })
-    },
-    {
-        label: "Daily update check",
-        isChecked: (settings) => settings.isUpdateCheckEnabled,
-        getChange: (isChecked) => ({ isUpdateCheckEnabled: isChecked })
-    }
-];
-
 // A menu's width from its longest item, a little over what Windows draws: about 7 pixels a character, plus the check
-// column, the arrow, and the edges. Windows opens a submenu on the left when there's no room on the right, as there
-// isn't beside a tray icon near the screen's edge
+// column and the edges
 const PIXELS_PER_CHARACTER = 7;
 const MENU_FRAME = 110;
 
@@ -150,8 +59,7 @@ export class TrayMenu {
         this.tray.on("right-click", () => this.openMenu());
     }
 
-    // Opens the menu far enough from the screen's right edge that Settings opens on the right; on a Mac, or with room
-    // to spare, it opens at the icon as usual
+    // Opens the menu at the icon, kept inside the screen on Windows
     public openMenu(): void {
         if (this.menu != null) {
             let bounds: Rectangle = this.tray.getBounds();
@@ -260,55 +168,6 @@ export class TrayMenu {
         this.refresh();
     }
 
-    private buildToggleItems(toggles: ToggleSpec[], settings: Settings): MenuItemConstructorOptions[] {
-        let items: MenuItemConstructorOptions[] = [];
-
-        for (let i = 0; i < toggles.length; i++) {
-            let toggle: ToggleSpec = toggles[i]!;
-
-            items.push({
-                label: toggle.label,
-                type: "checkbox",
-                checked: toggle.isChecked(settings),
-                click: (item) => this.changeSettings(toggle.getChange(item.checked, this.core.getSettings()))
-            });
-        }
-
-        return items;
-    }
-
-    // ********** Pause **********
-
-    private getTomorrowMorning(): number {
-        let morning: Date = new Date();
-        morning.setDate(morning.getDate() + 1);
-        morning.setHours(8, 0, 0, 0);
-        return morning.getTime();
-    }
-
-    private buildPauseItem(settings: Settings): MenuItemConstructorOptions {
-        let item: MenuItemConstructorOptions = {
-            label: "Pause notifications",
-            submenu: [
-                { label: "For 1 hour", click: () => this.changeSettings({ pausedUntil: Date.now() + HOUR }) },
-                {
-                    label: "Until tomorrow",
-                    click: () => this.changeSettings({ pausedUntil: this.getTomorrowMorning() })
-                },
-                {
-                    label: "Until I turn them back on",
-                    click: () => this.changeSettings({ pausedUntil: Number.MAX_SAFE_INTEGER })
-                }
-            ]
-        };
-
-        if (getIsPaused(settings, Date.now())) {
-            item = { label: "Resume notifications", click: () => this.changeSettings({ pausedUntil: null }) };
-        }
-
-        return item;
-    }
-
     // ********** Account **********
 
     // Either who's signed in or a way to sign in, never both; setup still offers claude.ai as a backup
@@ -384,29 +243,6 @@ export class TrayMenu {
 
     // ********** Menu **********
 
-    // Under Settings: which limit the menu shows, chosen automatically by default
-    private buildShownLimitItem(view: UsageView, settings: Settings): MenuItemConstructorOptions {
-        let choices: MenuItemConstructorOptions[] = [{
-            label: "Automatic",
-            type: "radio",
-            checked: settings.menuLimitKey == null,
-            click: () => this.changeSettings({ menuLimitKey: null })
-        }];
-
-        for (let i = 0; i < view.limits.length; i++) {
-            let limit: LimitView = view.limits[i]!;
-
-            choices.push({
-                label: `${limit.label} limit`,
-                type: "radio",
-                checked: settings.menuLimitKey == limit.key,
-                click: () => this.changeSettings({ menuLimitKey: limit.key })
-            });
-        }
-
-        return { label: "Limit shown here", submenu: choices };
-    }
-
     public refresh(): void {
         let view: UsageView = this.core.getView();
         let settings: Settings = this.core.getSettings();
@@ -414,19 +250,14 @@ export class TrayMenu {
             ...this.buildUpdateItems(),
             ...this.buildUsageItems(view, settings),
             { type: "separator" },
-            ...this.buildToggleItems(MAIN_TOGGLES, settings),
-            this.buildPauseItem(settings),
             {
-                label: "Settings",
-                submenu: [
-                    { label: "All settings…", click: () => this.actions.onOpenSettings() },
-                    { label: "Run setup again…", click: () => this.actions.onRunSetup() },
-                    { type: "separator" },
-                    this.buildShownLimitItem(view, settings),
-                    { type: "separator" },
-                    ...this.buildToggleItems(SETTINGS_TOGGLES, settings)
-                ]
+                label: "Start at login",
+                type: "checkbox",
+                checked: settings.isStartAtLoginEnabled,
+                click: (item) => this.changeSettings({ isStartAtLoginEnabled: item.checked })
             },
+            { label: "Notifications", click: () => this.actions.onOpenNotifications() },
+            { label: "Settings", click: () => this.actions.onOpenSettings() },
             this.buildCheckItem(),
             { type: "separator" },
             ...this.buildAccountItems(view, settings),
@@ -434,12 +265,9 @@ export class TrayMenu {
             { label: "Exit", role: "quit" }
         ];
 
-        let settingsItem: MenuItemConstructorOptions | undefined = template.find((item) => item.label == "Settings");
-
-        // Kept rather than attached, so a right click can choose where it opens, with room for Settings beside it
+        // Kept rather than attached, so a right click can choose where it opens
         this.menu = Menu.buildFromTemplate(template);
-        this.menuRoom = estimateMenuWidth(template)
-            + estimateMenuWidth((settingsItem?.submenu ?? []) as MenuItemConstructorOptions[]);
+        this.menuRoom = estimateMenuWidth(template);
         this.tray.setToolTip(this.getTooltip(view));
     }
 }

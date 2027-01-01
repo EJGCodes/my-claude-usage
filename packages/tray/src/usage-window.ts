@@ -23,7 +23,9 @@ import { getThemeBackground, loadThemedPage } from "./window-theme.ts";
 // The usage panel that opens above the tray icon on a left click
 
 const START_HEIGHT = 260;
-const EDGE_GAP = 8;
+
+// A pinned panel let go this close to a corner, on both sides, snaps into it; anywhere else it stays put
+const SNAP_DISTANCE = 48;
 
 // Opening and closing fade at the same speed, per the motion rules; with reduced motion they're instant
 const FADE_DURATION = 180;
@@ -47,8 +49,9 @@ export type PanelData = {
     hasFable: boolean;
     isFableShown: boolean;
     isPinned: boolean;
-    // The screen edges a pinned panel touches, such as ["bottom", "right"], which lose their border
+    // The screen edges the panel touches, such as ["bottom"], which lose their border; snapped, it has none at all
     edges: string[];
+    isSnapped: boolean;
     lastCheck: string | null;
     isStale: boolean;
     loginHelp: string | null;
@@ -157,16 +160,42 @@ export class UsageWindow {
 
     // Pinning moves the panel to the nearest corner of its screen, where it stays until it's dragged to another
     private setPinned(isPinned: boolean): void {
+        let window: BrowserWindow | null = this.window;
+        let isOpen: boolean = window != null && !window.isDestroyed();
+
         applySettingChanges(this.core, { isPanelPinned: isPinned });
 
-        if (isPinned && this.window != null && !this.window.isDestroyed()) {
-            this.snapToCorner(this.window);
+        if (isPinned && isOpen && this.getIsNearCorner(window!)) {
+            this.snapToCorner(window!);
         }
         else {
             this.isSnapped = false;
             this.isAtBottomCorner = false;
             this.isAtRightCorner = false;
+            this.sendData();
         }
+    }
+
+    // Whether the panel is within SNAP_DISTANCE of a corner of its screen's work area, on both sides
+    private getIsNearCorner(window: BrowserWindow): boolean {
+        let bounds: Rectangle = window.getBounds();
+        let area: Rectangle = screen.getDisplayMatching(bounds).workArea;
+        let sideGap: number = Math.min(Math.abs(bounds.x - area.x),
+                                       Math.abs((area.x + area.width) - (bounds.x + bounds.width)));
+        let endGap: number = Math.min(Math.abs(bounds.y - area.y),
+                                      Math.abs((area.y + area.height) - (bounds.y + bounds.height)));
+
+        return sideGap <= SNAP_DISTANCE && endGap <= SNAP_DISTANCE;
+    }
+
+    // Where the user put it, kept, out of any corner
+    private placeFreely(position: PanelPosition): void {
+        this.userPosition = position;
+        this.isSnapped = false;
+        this.isAtBottomCorner = false;
+        this.isAtRightCorner = false;
+        applySettingChanges(this.core, { panelPosition: position });
+        this.sendData();
     }
 
     // Where the panel sits in its corner at this size, flush with the screen's work area; worked out again whenever
@@ -186,21 +215,29 @@ export class UsageWindow {
         return position;
     }
 
+    // The sides of the panel lying on an edge of its screen's work area, such as the taskbar's, pinned or not
     private getTouchedEdges(): string[] {
         let edges: string[] = [];
-        let vertical: string = "top";
-        let horizontal: string = "left";
 
-        if (this.isAtBottomCorner) {
-            vertical = "bottom";
-        }
+        if (this.window != null && !this.window.isDestroyed()) {
+            let bounds: Rectangle = this.window.getBounds();
+            let area: Rectangle = screen.getDisplayMatching(bounds).workArea;
 
-        if (this.isAtRightCorner) {
-            horizontal = "right";
-        }
+            if (Math.abs(bounds.y - area.y) <= 1) {
+                edges.push("top");
+            }
 
-        if (this.core.getSettings().isPanelPinned && this.userPosition != null) {
-            edges = [vertical, horizontal];
+            if (Math.abs((bounds.y + bounds.height) - (area.y + area.height)) <= 1) {
+                edges.push("bottom");
+            }
+
+            if (Math.abs(bounds.x - area.x) <= 1) {
+                edges.push("left");
+            }
+
+            if (Math.abs((bounds.x + bounds.width) - (area.x + area.width)) <= 1) {
+                edges.push("right");
+            }
         }
 
         return edges;
@@ -306,6 +343,7 @@ export class UsageWindow {
             isFableShown: settings.isFableShown,
             isPinned: settings.isPanelPinned,
             edges: this.getTouchedEdges(),
+            isSnapped: settings.isPanelPinned && this.isSnapped,
             lastCheck: lastCheck,
             isStale: view.isStale,
             loginHelp: describeLoginHelp(view.staleReason, this.core.getLoginRenewalStatus()),
@@ -374,13 +412,12 @@ export class UsageWindow {
 
                 this.isUserMoving = false;
 
-                // A pinned panel glides to the nearest corner when it's let go
-                if (this.core.getSettings().isPanelPinned) {
+                // A pinned panel let go near a corner glides into it; anywhere else, it stays where it was put
+                if (this.core.getSettings().isPanelPinned && this.getIsNearCorner(window)) {
                     this.snapToCorner(window);
                 }
                 else {
-                    this.userPosition = { x: position[0]!, y: position[1]! };
-                    applySettingChanges(this.core, { panelPosition: this.userPosition });
+                    this.placeFreely({ x: position[0]!, y: position[1]! });
                 }
             }
         });
@@ -393,8 +430,11 @@ export class UsageWindow {
             this.isUserResizing = false;
             applySettingChanges(this.core, { panelWidth: window.getBounds().width });
 
-            if (this.core.getSettings().isPanelPinned) {
+            if (this.core.getSettings().isPanelPinned && this.isSnapped) {
                 this.snapToCorner(window);
+            }
+            else {
+                this.sendData();
             }
         });
         window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -403,20 +443,20 @@ export class UsageWindow {
         return window;
     }
 
-    // Above the tray icon on a bottom taskbar, below it on a top one, always inside the screen's work area
+    // Right on the taskbar above the tray icon (below it on a top taskbar), inside the screen's work area, so no gap
+    // shows the taskbar's edge under it
     private placeNear(trayBounds: Rectangle): void {
         let window: BrowserWindow = this.window!;
         let size: number[] = window.getSize();
         let area: Rectangle = screen.getDisplayNearestPoint({ x: trayBounds.x, y: trayBounds.y }).workArea;
         let x: number = Math.round(trayBounds.x + (trayBounds.width / 2) - (size[0]! / 2));
-        let y: number = trayBounds.y - size[1]! - EDGE_GAP;
+        let y: number = area.y + area.height - size[1]!;
 
         if (trayBounds.y < area.y + (area.height / 2)) {
-            y = trayBounds.y + trayBounds.height + EDGE_GAP;
+            y = area.y;
         }
 
-        x = Math.min(Math.max(x, area.x + EDGE_GAP), area.x + area.width - size[0]! - EDGE_GAP);
-        y = Math.min(Math.max(y, area.y + EDGE_GAP), area.y + area.height - size[1]! - EDGE_GAP);
+        x = Math.min(Math.max(x, area.x), area.x + area.width - size[0]!);
         window.setPosition(x, y);
     }
 
@@ -543,6 +583,15 @@ export class UsageWindow {
     }
 
     // ********** Showing **********
+
+    // Opens the panel if it's closed, such as after Settings was opened from it and then closed
+    public reopen(trayBounds: Rectangle): void {
+        let isOpen: boolean = this.window != null && !this.window.isDestroyed() && this.window.isVisible();
+
+        if (!isOpen) {
+            this.toggle(trayBounds);
+        }
+    }
 
     public toggle(trayBounds: Rectangle): void {
         if (this.window == null || this.window.isDestroyed()) {

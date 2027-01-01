@@ -11,6 +11,7 @@ import { CopyUsage } from "./copy-usage.ts";
 import { findAncestors } from "./focus-check.ts";
 import { removeIntegrations } from "./remove-integrations.ts";
 import { renewClaudeCodeLogin } from "./login-renewer.ts";
+import { NotificationsWindow } from "./notifications-window.ts";
 import { Notifier } from "./notifier.ts";
 import { TrayMenu } from "./tray-menu.ts";
 import { SettingsWindow } from "./settings-window.ts";
@@ -65,14 +66,20 @@ async function startApp(): Promise<void> {
     if (await api.start()) {
         let setupWindow: SetupWindow = new SetupWindow(core, webSignIn, APP_DIR);
         let settingsWindow: SettingsWindow = new SettingsWindow(core, APP_DIR, () => setupWindow.show());
+        let notificationsWindow: NotificationsWindow = new NotificationsWindow(core, APP_DIR,
+                                                                               () => settingsWindow.show());
         let copyUsage: CopyUsage = new CopyUsage(core);
-        let usageWindow: UsageWindow = new UsageWindow(core, APP_DIR, () => settingsWindow.show(),
+        // Settings opened from the usage panel brings the panel back when it's closed
+        let usageWindow: UsageWindow = new UsageWindow(core, APP_DIR,
+                                                       () => settingsWindow.showThen(() => {
+                                                           usageWindow.reopen(menu.getBounds());
+                                                       }),
                                                        () => copyUsage.tryCopy());
         let updateCheck: UpdateCheck = new UpdateCheck(core, () => menu.refresh());
         let menu: TrayMenu = new TrayMenu(core, webSignIn, getTrayIconPath(), {
             onLeftClick: (bounds) => usageWindow.toggle(bounds),
             onOpenSettings: () => settingsWindow.show(),
-            onRunSetup: () => setupWindow.show(),
+            onOpenNotifications: () => notificationsWindow.show(),
             updateCheck: updateCheck
         });
 
@@ -80,6 +87,7 @@ async function startApp(): Promise<void> {
             menu.refresh();
             usageWindow.sendData();
             settingsWindow.sendData();
+            notificationsWindow.sendData();
         });
         core.subscribeAlerts((alert) => notifier.tryShow(alert, core.getSettings()));
 

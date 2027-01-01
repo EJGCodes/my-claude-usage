@@ -165,6 +165,12 @@ export class SettingsWindow {
 
     // ********** Window **********
 
+    // Opens Settings, then calls onClosed once when it's closed, such as to bring back the usage panel it came from
+    public showThen(onClosed: () => void): void {
+        this.show();
+        this.window?.once("closed", () => onClosed());
+    }
+
     public show(): void {
         if (this.window == null || this.window.isDestroyed()) {
             this.window = new BrowserWindow({
