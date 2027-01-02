@@ -41,6 +41,8 @@ body {
     background: var(--fill);
     border-radius: var(--radius-small);
 
+    /* Step 1 of 6, as the page opens; setup.ts moves it from there */
+    transform: scaleX(0.16667);
     transform-origin: left center;
     transition: transform 250ms ease-out;
 }
@@ -70,6 +72,15 @@ body {
     border-top: 1px solid var(--border);
 
     background: var(--background);
+}
+
+/* In the same place on every step, with or without Back beside it */
+#nextButton {
+    margin-left: auto;
+}
+
+.status-hint:empty {
+    display: none;
 }
 
 /* ********** Text ********** */

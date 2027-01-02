@@ -13,9 +13,9 @@ import { getThemeBackground, loadThemedPage } from "./window-theme.ts";
 // A small window for quick notification changes, opened from the tray menu: switching notifications and their
 // levels on or off, pace alerts, quiet hours, and pausing. Settings keeps the full set, such as changing the levels
 
-// The page's own size, without the title bar. The width keeps the pause buttons on one row. The height is only a start,
-// before the window opens as tall as its content (see open); it's taller than that, since a scrollbar would narrow the
-// page while it measures itself
+// The page's own size, without the title bar. The width keeps the pause buttons on one row. The height is only a
+// start, before the window opens as tall as its content (see open); it's taller than that, since a scrollbar would
+// narrow the page while it measures itself
 const WIDTH = 480;
 const START_HEIGHT = 720;
 

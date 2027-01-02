@@ -43,6 +43,9 @@ const ICO_SIZES = [16, 24, 32, 48, 64, 128, 256];
 // Tray sizes for 100%, 125%, 150%, 200%, 250%, & 300% display scaling
 const TRAY_SIZES = [16, 20, 24, 32, 40, 48];
 
+// Each of the mascot's cells on a Mac's menu bar, where icons are about 16 points tall: 24 by 16 in all
+const MAC_CELL = 2;
+
 function getCellColor(character) {
     let color = CLEAR;
 
@@ -209,6 +212,39 @@ async function makeTrayIcons() {
     fs.writeFileSync(path.join(ASSET_DIR, "tray.ico"), buildICO(trayImages));
 }
 
+// A Mac's menu bar icon, as wide as the mascot rather than square, so it's as tall as its neighbors. The template is
+// only a shape with the eyes cut out; macOS draws it white or black to match the menu bar
+function drawMacIcon(cell, isTemplate) {
+    let width = GRID[0].length * cell;
+    let height = GRID.length * cell;
+    let pixels = Buffer.alloc(width * height * 4);
+
+    for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+            let character = GRID[Math.floor(y / cell)][Math.floor(x / cell)];
+            let color = getCellColor(character);
+
+            if (isTemplate && character == "o") {
+                color = BLACK;
+            }
+            else if (isTemplate) {
+                color = CLEAR;
+            }
+
+            setPixel(pixels, width, x, y, color);
+        }
+    }
+
+    return sharp(pixels, { raw: { width: width, height: height, channels: 4 } }).png();
+}
+
+async function makeMacIcons() {
+    await drawMacIcon(MAC_CELL, true).toFile(path.join(ASSET_DIR, "macTemplate.png"));
+    await drawMacIcon(MAC_CELL * 2, true).toFile(path.join(ASSET_DIR, "macTemplate@2x.png"));
+    await drawMacIcon(MAC_CELL, false).toFile(path.join(ASSET_DIR, "mac-color.png"));
+    await drawMacIcon(MAC_CELL * 2, false).toFile(path.join(ASSET_DIR, "mac-color@2x.png"));
+}
+
 async function makeIcons() {
     let icoImages = [];
 
@@ -228,6 +264,7 @@ async function makeIcons() {
     fs.copyFileSync(path.join(ASSET_DIR, "icon-512.png"), path.join(ASSET_DIR, "icon.png"));
     fs.writeFileSync(path.join(ASSET_DIR, "icon.ico"), buildICO(icoImages));
     await makeTrayIcons();
+    await makeMacIcons();
 }
 
 makeIcons();

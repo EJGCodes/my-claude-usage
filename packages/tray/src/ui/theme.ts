@@ -15,3 +15,8 @@ export function showTheme(theme: string, isFading: boolean): void {
         root.className = themeClass;
     }
 }
+
+// The app puts the system in the page's address, as it does the theme
+export function getIsMac(): boolean {
+    return new URLSearchParams(window.location.search).get("system") == "darwin";
+}

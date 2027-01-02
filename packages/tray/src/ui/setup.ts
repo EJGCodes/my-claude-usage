@@ -173,10 +173,14 @@ async function onSignInHere(): Promise<void> {
 
 function describeStatus(isInstalled: boolean, isCurrent: boolean, isReadable: boolean,
                         unreadableText: string): string {
-    let text: string = "Not set up yet.";
+    let text: string = "";
 
     if (!isReadable) {
         text = unreadableText;
+    }
+    else if (!isInstalled && settings.setupCompletedAt != null) {
+        // Worth saying only to someone who has been through setup before; the first time, nothing is set up
+        text = "Not set up yet.";
     }
     else if (isInstalled && isCurrent) {
         text = "Already set up.";
@@ -204,7 +208,8 @@ function renderWhere(): void {
                                                   "Claude Code's settings.json isn't valid JSON, so it's left alone.");
 
     if (claudeCode.hasOtherStatusLine) {
-        claudeCodeStatus = `${claudeCodeStatus} Your current status line stays; you can switch to ours in Settings.`;
+        claudeCodeStatus = `${claudeCodeStatus} Your current status line stays; you can switch to ours in Settings.`
+            .trim();
     }
 
     // First time through, everything starts on; after that the boxes keep what the user chose
@@ -444,10 +449,10 @@ async function start(): Promise<void> {
     }
 
     attachListeners();
+    showStep(1);
     await refreshState();
     showTheme(String(settings.theme ?? "light"), false);
     getElement("trayTip").hidden = !navigator.userAgent.includes("Windows");
-    showStep(1);
 }
 
 start();

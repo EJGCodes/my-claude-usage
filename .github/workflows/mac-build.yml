@@ -86,3 +86,22 @@ jobs:
                   path: packages/tray/build/release/*.dmg
                   if-no-files-found: error
                   retention-days: 30
+
+            # Uses the real panel: dragging, resizing, hiding Fable, a fullscreen app, and a click on the desktop. Results
+            # show on the run's page. It ends by taking a picture of the open menu and stopping itself, so the count of
+            # failures comes from a file
+            - name: Check the usage panel
+              working-directory: packages/tray
+              timeout-minutes: 3
+              run: |
+                  pnpm exec electron scripts/check-panel.mjs "$RUNNER_TEMP/panel-check" || true
+                  test "$(cat "$RUNNER_TEMP/panel-check/result.txt")" = "0"
+
+            - name: Save the panel check's pictures
+              if: always()
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: panel-check-pictures
+                  path: ${{ runner.temp }}/panel-check/*.png
+                  if-no-files-found: ignore
+                  retention-days: 30

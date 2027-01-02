@@ -27,6 +27,15 @@
     opacity: 0.5;
 }
 
+/* With notifications off there's nothing to pause, so the whole section fades, not each part of it on its own */
+#pauseSection.is-off {
+    opacity: 0.5;
+}
+
+#pauseSection.is-off .text-button {
+    opacity: 1;
+}
+
 .pause-status {
     padding-left: 0;
 }

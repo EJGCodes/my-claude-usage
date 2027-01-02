@@ -76,9 +76,21 @@ function fillQuietHours(data: NotificationsData): void {
 }
 
 function fillPause(data: NotificationsData): void {
-    let isPaused: boolean = data.pauseText != null;
+    let isPaused: boolean = data.pauseText != null && data.isTrayToastEnabled;
+    let buttons: HTMLButtonElement[] = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-pause]"));
+    let status: string = data.pauseText ?? "Notifications are currently on.";
 
-    getElement("pauseStatus").textContent = data.pauseText ?? "Notifications are on.";
+    if (!data.isTrayToastEnabled) {
+        status = "Notifications are currently off.";
+    }
+
+    getElement("pauseSection").classList.toggle("is-off", !data.isTrayToastEnabled);
+
+    for (let i = 0; i < buttons.length; i++) {
+        buttons[i]!.disabled = !data.isTrayToastEnabled;
+    }
+
+    getElement("pauseStatus").textContent = status;
     getElement("pauseButtons").hidden = isPaused;
     getElement("resumeButton").hidden = !isPaused;
 }

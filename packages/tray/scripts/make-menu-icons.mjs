@@ -10,7 +10,7 @@ import sharp from "sharp";
 const MENU_DIR = path.join(import.meta.dirname, "..", "assets", "menu");
 const FONT_AWESOME = createRequire(import.meta.url).resolve("@fortawesome/fontawesome-free/package.json");
 const ICON_DIR = path.join(path.dirname(FONT_AWESOME), "svgs", "solid");
-const ICONS = ["bell", "gear", "arrows-rotate"];
+const ICONS = ["bell", "gear", "arrows-rotate", "power-off"];
 
 // A menu gives each picture 16 px; drawn at 12 in the middle of it, an icon is about as tall as the text beside it
 const SIZE = 16;

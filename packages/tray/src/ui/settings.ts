@@ -1,5 +1,5 @@
 import { attachPanelSize, fillPanelSize } from "./panel-size.ts";
-import { showTheme } from "./theme.ts";
+import { getIsMac, showTheme } from "./theme.ts";
 
 // The settings page: builds the number controls, fills every control from the stored settings, and saves each
 // change as it's made
@@ -548,6 +548,7 @@ function toggleTheme(): void {
 // ********** Lifecycle **********
 
 function attachListeners(): void {
+    getElement("macIconSection").hidden = !getIsMac();
     attachPanelSize(() => current, save);
     let inputs: HTMLInputElement[] = getSimpleInputs();
 

@@ -1,4 +1,4 @@
-import { showTheme } from "./theme.ts";
+import { getIsMac, showTheme } from "./theme.ts";
 
 // The usage panel's page: draws each limit with a bar, and asks the app to fit the window to the content
 
@@ -32,6 +32,9 @@ type Bridge = {
     copyUsage: () => Promise<boolean>;
     setFableShown: (isShown: boolean) => void;
     setPinned: (isPinned: boolean) => void;
+    startMove: () => void;
+    followMove: () => void;
+    endMove: () => void;
     startResize: (side: string) => void;
     moveResize: () => void;
     endResize: () => void;
@@ -273,7 +276,7 @@ function toggleTheme(): void {
     bridge.setTheme(next);
 }
 
-// ********** Resizing **********
+// ********** Moving and Resizing **********
 
 // Scales the panel to the window in the same frame the window changes size, so the two are never out of step. Zoom
 // draws the text at its new size; a transform would stretch it, which looks blurry
@@ -281,24 +284,69 @@ function applyScale(): void {
     getElement("panel").style.zoom = String(getScale());
 }
 
-// Holding the pointer on an edge or corner resizes the panel; the app follows the pointer, since the window moves
-// under it as it grows
+type Drag = {
+    onStart: () => void;
+    onMove: () => void;
+    onEnd: () => void;
+};
+
+// Follows the pointer from where it's pressed until it's let go, even outside the panel. The app reads where the
+// pointer is, since the window moves under it; it's told once per frame, as a mouse can report several moves in one
+// and the window would stutter trying to keep up with them all
+function attachDrag(element: HTMLElement, getCanStart: (event: PointerEvent) => boolean, drag: Drag): void {
+    let frame: number | null = null;
+
+    element.addEventListener("pointerdown", (event) => {
+        if (event.button == 0 && getCanStart(event)) {
+            element.setPointerCapture(event.pointerId);
+            drag.onStart();
+        }
+    });
+    element.addEventListener("pointermove", (event) => {
+        if (element.hasPointerCapture(event.pointerId) && frame == null) {
+            frame = requestAnimationFrame(() => {
+                frame = null;
+                drag.onMove();
+            });
+        }
+    });
+    element.addEventListener("lostpointercapture", () => {
+        if (frame != null) {
+            cancelAnimationFrame(frame);
+            frame = null;
+        }
+
+        // Once more, for where it was let go
+        drag.onMove();
+        drag.onEnd();
+    });
+}
+
+// Holding an edge or corner resizes the panel
 function attachResizeEdge(edge: HTMLElement): void {
-    edge.addEventListener("pointerdown", (event) => {
-        if (event.button == 0) {
+    attachDrag(edge, () => true, {
+        onStart: () => {
             edge.classList.add("is-held");
-            edge.setPointerCapture(event.pointerId);
             bridge.startResize(edge.dataset.resize!);
+        },
+        onMove: () => bridge.moveResize(),
+        onEnd: () => {
+            edge.classList.remove("is-held");
+            bridge.endResize();
         }
     });
-    edge.addEventListener("pointermove", (event) => {
-        if (edge.hasPointerCapture(event.pointerId)) {
-            bridge.moveResize();
-        }
-    });
-    edge.addEventListener("lostpointercapture", () => {
-        edge.classList.remove("is-held");
-        bridge.endResize();
+}
+
+// On Windows the system drags the panel by its drag areas. A Mac's drag areas swallow the mouse's messages, which
+// leaves highlights stuck on and the wrong cursor showing, so there the page does the dragging
+function attachMacDrag(): void {
+    let panel: HTMLElement = getElement("panel");
+
+    document.body.classList.add("is-mac");
+    attachDrag(panel, (event) => (event.target as HTMLElement).closest("button, input, label") == null, {
+        onStart: () => bridge.startMove(),
+        onMove: () => bridge.followMove(),
+        onEnd: () => bridge.endMove()
     });
 }
 
@@ -308,6 +356,20 @@ function attachResizeEdges(): void {
     for (let i = 0; i < edges.length; i++) {
         attachResizeEdge(edges[i]!);
     }
+}
+
+// ********** Keyboard Focus **********
+
+// A Mac puts focus on the first button as the panel opens, and its ring would show though nobody used the keyboard. So
+// rings wait for a key, and go again with the mouse or when the panel closes: see usage.css
+function setIsUsingKeyboard(isUsing: boolean): void {
+    document.body.classList.toggle("is-using-keyboard", isUsing);
+}
+
+function attachFocusRings(): void {
+    document.addEventListener("keydown", () => setIsUsingKeyboard(true), true);
+    document.addEventListener("pointerdown", () => setIsUsingKeyboard(false), true);
+    window.addEventListener("blur", () => setIsUsingKeyboard(false));
 }
 
 // ********** Lifecycle **********
@@ -355,5 +417,11 @@ new ResizeObserver(() => fitWindow()).observe(getElement("panel"));
 window.addEventListener("resize", () => applyScale());
 applyScale();
 attachResizeEdges();
+attachFocusRings();
+
+if (getIsMac()) {
+    attachMacDrag();
+}
+
 bridge.onPanel((data) => render(data));
 bridge.ready();

@@ -1,7 +1,7 @@
 import path from "node:path";
 
 import { BrowserWindow, ipcMain, screen, systemPreferences } from "electron";
-import type { Rectangle } from "electron";
+import type { BrowserWindowConstructorOptions, Rectangle } from "electron";
 
 import { formatResetPhrase } from "@mcu/core";
 import type {
@@ -31,9 +31,8 @@ const START_HEIGHT = 260;
 // and its content together, keeping its shape
 const LAYOUT_WIDTH = 340;
 
-// A Mac reports every step of a drag and never its end, so there the panel counts as let go once it's been still this
-// long
-const MAC_SETTLE_WAIT = 250;
+// A press that moves less than this is a click, not a drag
+const MOVE_START = 3;
 
 // Opening and closing fade at the same speed, per the motion rules; with reduced motion they're instant
 const FADE_DURATION = 180;
@@ -116,7 +115,9 @@ export class UsageWindow {
     // Where the user dragged the panel; it reopens there, after restarts too
     private userPosition: PanelPosition | null = null;
     private isUserMoving: boolean = false;
-    private settleTimer: NodeJS.Timeout | null = null;
+
+    // A drag the page is doing, on a Mac: where the panel and the pointer were when it started
+    private move: { bounds: Rectangle; cursor: PanelPosition; hasMoved: boolean } | null = null;
 
     // While pinned the panel sits in a corner of the screen; a bottom corner keeps its bottom edge put as it resizes
     private isSnapped: boolean = false;
@@ -173,6 +174,13 @@ export class UsageWindow {
                 this.startResize(this.window, side);
             }
         });
+        ipcMain.on("mcu:move-start", (event) => {
+            if (this.window != null && !this.window.isDestroyed() && event.sender == this.window.webContents) {
+                this.startMove(this.window);
+            }
+        });
+        ipcMain.on("mcu:move-follow", () => this.followMove());
+        ipcMain.on("mcu:move-end", () => this.endMove());
         ipcMain.on("mcu:resize-move", () => this.followResize());
         ipcMain.on("mcu:resize-end", () => this.endResize());
     }
@@ -197,26 +205,41 @@ export class UsageWindow {
         }
     }
 
-    private stopSettling(): void {
-        if (this.settleTimer != null) {
-            clearTimeout(this.settleTimer);
-            this.settleTimer = null;
+    // On a Mac the page follows the pointer (attachMacDrag in usage.ts) and the panel is moved to match
+    private startMove(window: BrowserWindow): void {
+        this.move = { bounds: window.getBounds(), cursor: screen.getCursorScreenPoint(), hasMoved: false };
+    }
+
+    private followMove(): void {
+        if (this.move != null && this.window != null && !this.window.isDestroyed()) {
+            let cursor: PanelPosition = screen.getCursorScreenPoint();
+            let x: number = cursor.x - this.move.cursor.x;
+            let y: number = cursor.y - this.move.cursor.y;
+
+            if (!this.move.hasMoved && Math.hypot(x, y) >= MOVE_START) {
+                this.move.hasMoved = true;
+                this.holdForUser();
+            }
+
+            if (this.move.hasMoved) {
+                this.window.setPosition(Math.round(this.move.bounds.x + x), Math.round(this.move.bounds.y + y));
+            }
         }
     }
 
-    // Each step of a drag starts the wait over
-    private settleWhenStill(window: BrowserWindow): void {
-        this.stopSettling();
+    private endMove(): void {
+        this.move = null;
 
-        if (this.isUserMoving) {
-            this.settleTimer = setTimeout(() => {
-                this.settleTimer = null;
-
-                if (!window.isDestroyed()) {
-                    this.settleMove(window);
-                }
-            }, MAC_SETTLE_WAIT);
+        if (this.window != null && !this.window.isDestroyed()) {
+            this.settleMove(this.window);
         }
+    }
+
+    // Nothing else may move the panel while the user has it, or it would jump out of their hand
+    private holdForUser(): void {
+        this.isUserMoving = true;
+        this.stopGlide();
+        this.stopEasing();
     }
 
     // Where a dragged panel ends up once it's let go
@@ -467,8 +490,27 @@ export class UsageWindow {
     // Above other windows unless it's pinned with that option off
     private applyLayer(window: BrowserWindow): void {
         let settings: Settings = this.core.getSettings();
+        let isOnTop: boolean = !settings.isPanelPinned || settings.isPanelOnTop;
 
-        window.setAlwaysOnTop(!settings.isPanelPinned || settings.isPanelOnTop);
+        if (process.platform == "darwin") {
+            this.applyMacLayer(window, isOnTop);
+        }
+        else {
+            window.setAlwaysOnTop(isOnTop);
+        }
+    }
+
+    // On a Mac, a window above the others also has to join every space to show over a fullscreen app. This high a
+    // level also keeps it where it is when a click on the desktop sweeps the windows aside. Changed only when it's
+    // different, since joining the spaces takes the window away for a moment
+    private applyMacLayer(window: BrowserWindow, isOnTop: boolean): void {
+        if (window.isAlwaysOnTop() != isOnTop || window.isVisibleOnAllWorkspaces() != isOnTop) {
+            window.setAlwaysOnTop(isOnTop, "pop-up-menu");
+            window.setVisibleOnAllWorkspaces(isOnTop, {
+                visibleOnFullScreen: isOnTop,
+                skipTransformProcessType: true
+            });
+        }
     }
 
     // ********** Data **********
@@ -527,7 +569,15 @@ export class UsageWindow {
     // ********** Window **********
 
     private createWindow(): BrowserWindow {
+        let macOptions: BrowserWindowConstructorOptions = {};
+
+        // A panel can float over a fullscreen app without taking its place in front
+        if (process.platform == "darwin") {
+            macOptions = { type: "panel" };
+        }
+
         let window: BrowserWindow = new BrowserWindow({
+            ...macOptions,
             width: this.core.getSettings().panelWidth,
             height: START_HEIGHT,
             show: false,
@@ -561,21 +611,13 @@ export class UsageWindow {
             }
         });
 
-        // will-move comes only from the user dragging, not from the app placing the panel. Nothing else may move the
-        // panel meanwhile, or it would jump out of the user's hand
-        window.on("will-move", () => {
-            this.isUserMoving = true;
-            this.stopGlide();
-            this.stopEasing();
-        });
-        window.on("moved", () => {
-            if (process.platform == "darwin") {
-                this.settleWhenStill(window);
-            }
-            else {
-                this.settleMove(window);
-            }
-        });
+        // will-move comes only from the user dragging, not from the app placing the panel. A Mac sends "moved" for
+        // every step and never says when a drag ends, so there the page does the dragging instead
+        if (process.platform != "darwin") {
+            window.on("will-move", () => this.holdForUser());
+            window.on("moved", () => this.settleMove(window));
+        }
+
         window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
         window.webContents.on("will-navigate", (event) => event.preventDefault());
         loadThemedPage(window, this.pagePath, this.core.getSettings().theme);

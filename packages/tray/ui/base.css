@@ -28,6 +28,7 @@
     --background: #ffffff;
     --text: #1d1a18;
     --muted: #5c5550;
+    --theme-icon: #3a3531;
     --border: #e6e0dc;
     --header: #fcfbfa;
     --group-label: #3d3734;
@@ -46,6 +47,7 @@
     --background: #191919;
     --text: #f2f2f2;
     --muted: #b0b0b0;
+    --theme-icon: #cccccc;
     --border: #333333;
     --header: #161616;
     --group-label: var(--text);
@@ -183,8 +185,16 @@ ul {
     color: var(--muted);
 }
 
+/* The sun and moon are thin outlines, which fade into the background, so in the same gray they'd look weaker than the
+   solid pin beside them. A slightly stronger gray makes them look the same */
+#themeToggle {
+    color: var(--theme-icon);
+}
+
 .quiet-button:hover,
-.quiet-button:focus-visible {
+.quiet-button:focus-visible,
+#themeToggle:hover,
+#themeToggle:focus-visible {
     color: var(--text);
 }
 

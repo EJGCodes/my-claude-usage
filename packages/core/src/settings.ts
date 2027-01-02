@@ -72,6 +72,8 @@ export type Settings = {
     panelMaxWidth: number;
     panelPresets: number[];
     isPanelSizeLocked: boolean;
+    // A Mac's menu bar icon in the mascot's own orange, instead of white or black like the others there
+    isMacIconColored: boolean;
     isLoginRenewalEnabled: boolean;
     dataSource: string;
 };
@@ -147,6 +149,7 @@ export const DEFAULT_SETTINGS: Settings = {
     panelMaxWidth: MAX_PANEL_WIDTH,
     panelPresets: [],
     isPanelSizeLocked: false,
+    isMacIconColored: false,
     isLoginRenewalEnabled: true,
     dataSource: DataSource.ClaudeCodeFirst
 };

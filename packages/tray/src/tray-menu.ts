@@ -25,7 +25,8 @@ const BAR_EMPTY = "▱";
 const MenuIcon = {
     Notifications: "bell",
     Settings: "gear",
-    Updates: "arrows-rotate"
+    Updates: "arrows-rotate",
+    Login: "power-off"
 } as const;
 
 type MenuIconValue = (typeof MenuIcon)[keyof typeof MenuIcon];
@@ -57,7 +58,9 @@ export class TrayMenu {
     private core: UsageCore;
     private webSignIn: WebSignIn;
     private tray: Tray;
+    private assetDir: string;
     private iconDir: string;
+    private shownMacIcon: string | null = null;
 
     // A left click opens the usage panel; a right click opens this menu
     private actions: TrayActions;
@@ -68,7 +71,8 @@ export class TrayMenu {
         this.core = core;
         this.webSignIn = webSignIn;
         this.actions = actions;
-        this.iconDir = path.join(path.dirname(iconPath), "menu");
+        this.assetDir = path.dirname(iconPath);
+        this.iconDir = path.join(this.assetDir, "menu");
         this.tray = new Tray(iconPath);
         this.tray.on("click", (_event, bounds) => actions.onLeftClick(bounds));
         this.tray.on("right-click", () => this.openMenu());
@@ -148,22 +152,34 @@ export class TrayMenu {
         return shown;
     }
 
+    // A line of the summary. Windows shows one that does nothing in readable gray; a Mac fades it until it looks
+    // broken, so there it's an ordinary line that opens the usage panel
+    private buildLine(label: string): MenuItemConstructorOptions {
+        let line: MenuItemConstructorOptions = { label: label, enabled: false };
+
+        if (process.platform == "darwin") {
+            line = { label: label, click: () => this.actions.onLeftClick(this.tray.getBounds()) };
+        }
+
+        return line;
+    }
+
     // One limit: its name, a bar, then the details; the tooltip still lists every limit
     private buildUsageItems(view: UsageView, settings: Settings): MenuItemConstructorOptions[] {
         let items: MenuItemConstructorOptions[] = [];
         let limit: LimitView | null = this.chooseShownLimit(view, settings);
 
         if (limit != null) {
-            items.push({ label: `${limit.label} limit`, enabled: false });
-            items.push({ label: this.formatBar(limit.percent), enabled: false });
-            items.push({ label: this.formatDetails(limit), enabled: false });
+            items.push(this.buildLine(`${limit.label} limit`));
+            items.push(this.buildLine(this.formatBar(limit.percent)));
+            items.push(this.buildLine(this.formatDetails(limit)));
         }
         else {
-            items.push({ label: "No usage numbers yet", enabled: false });
+            items.push(this.buildLine("No usage numbers yet"));
         }
 
         if (view.isStale && view.lastCheckAt != null) {
-            items.push({ label: `Last checked ${this.formatWhen(Date.parse(view.lastCheckAt))}`, enabled: false });
+            items.push(this.buildLine(`Last checked ${this.formatWhen(Date.parse(view.lastCheckAt))}`));
         }
 
         return items;
@@ -262,16 +278,53 @@ export class TrayMenu {
 
     // ********** Menu **********
 
-    // The same color as the menu's text, in dark and light menus alike; Electron picks the size for the display's
-    // scaling
+    // The same color as the menu's text: a dark or light picture on Windows, and on a Mac a shape that macOS colors
+    // itself. Electron picks the size for the display's scaling
     private getIcon(name: MenuIconValue): NativeImage {
         let theme: string = "light";
 
-        if (nativeTheme.shouldUseDarkColors) {
+        if (process.platform != "darwin" && nativeTheme.shouldUseDarkColors) {
             theme = "dark";
         }
 
-        return nativeImage.createFromPath(path.join(this.iconDir, `${name}-${theme}.png`));
+        let icon: NativeImage = nativeImage.createFromPath(path.join(this.iconDir, `${name}-${theme}.png`));
+
+        icon.setTemplateImage(process.platform == "darwin");
+        return icon;
+    }
+
+    // White or black like the menu bar's other icons, unless the user wants the mascot's own colors
+    private showMacIcon(settings: Settings): void {
+        let fileName: string = "macTemplate.png";
+
+        if (settings.isMacIconColored) {
+            fileName = "mac-color.png";
+        }
+
+        if (this.shownMacIcon != fileName) {
+            let icon: NativeImage = nativeImage.createFromPath(path.join(this.assetDir, fileName));
+
+            icon.setTemplateImage(!settings.isMacIconColored);
+            this.tray.setImage(icon);
+            this.shownMacIcon = fileName;
+        }
+    }
+
+    private buildLoginItem(settings: Settings): MenuItemConstructorOptions {
+        let item: MenuItemConstructorOptions = {
+            label: "Start at login",
+            type: "checkbox",
+            checked: settings.isStartAtLoginEnabled,
+            click: (clicked) => this.changeSettings({ isStartAtLoginEnabled: clicked.checked })
+        };
+
+        // Windows draws the check mark in the icons' column. A Mac has a column for each, so without an icon here the
+        // other options would look indented
+        if (process.platform == "darwin") {
+            item.icon = this.getIcon(MenuIcon.Login);
+        }
+
+        return item;
     }
 
     public refresh(): void {
@@ -281,12 +334,7 @@ export class TrayMenu {
             ...this.buildUpdateItems(),
             ...this.buildUsageItems(view, settings),
             { type: "separator" },
-            {
-                label: "Start at login",
-                type: "checkbox",
-                checked: settings.isStartAtLoginEnabled,
-                click: (item) => this.changeSettings({ isStartAtLoginEnabled: item.checked })
-            },
+            this.buildLoginItem(settings),
             {
                 label: "Notifications",
                 icon: this.getIcon(MenuIcon.Notifications),
@@ -308,5 +356,9 @@ export class TrayMenu {
         this.menu = Menu.buildFromTemplate(template);
         this.menuRoom = estimateMenuWidth(template);
         this.tray.setToolTip(this.getTooltip(view));
+
+        if (process.platform == "darwin") {
+            this.showMacIcon(settings);
+        }
     }
 }
