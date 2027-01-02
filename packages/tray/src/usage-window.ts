@@ -1,7 +1,7 @@
 import path from "node:path";
 
 import { BrowserWindow, ipcMain, screen, systemPreferences } from "electron";
-import type { BrowserWindowConstructorOptions, Rectangle } from "electron";
+import type { BrowserWindowConstructorOptions, Rectangle, WebContents } from "electron";
 
 import { formatResetPhrase } from "@mcu/core";
 import type {
@@ -41,6 +41,19 @@ const LAYOUT_WIDTH = 340;
 // See-through room around the panel on a Mac, as in usage.css and usage.ts. Its resize edges reach into it, so a press
 // just outside the panel still counts instead of landing on the desktop
 const MAC_ROOM = 10;
+
+// How long the panel and its stage both show while one takes over from the other on a Mac: a couple of frames
+const STAGE_WAIT = 34;
+
+// What the stage is doing: see the part about resizing on a Mac
+const StageStep = {
+    Away: "away",
+    Drawing: "drawing",
+    Covering: "covering",
+    Shown: "shown",
+    Settling: "settling",
+    Uncovering: "uncovering"
+} as const;
 
 // A press that moves less than this is a click, not a drag
 const MOVE_START = 3;
@@ -139,7 +152,7 @@ export class UsageWindow {
     // An edge or corner being dragged, from the page's own resize edges; null otherwise
     private resize: PanelResize | null = null;
 
-    // On a Mac, where the panel is while it's resized inside its bigger window; null otherwise
+    // On a Mac, where the panel is while its stage shows it being resized; null otherwise
     private heldBounds: Rectangle | null = null;
 
     // Opened under the tray icon, as on a Mac's menu bar, the panel hangs from its top edge
@@ -156,7 +169,11 @@ export class UsageWindow {
         this.userPosition = core.getSettings().panelPosition;
 
         ipcMain.on("mcu:hide", () => this.hide());
-        ipcMain.on("mcu:set-height", (_event, height: unknown) => this.setHeight(height));
+        ipcMain.on("mcu:set-height", (event, height: unknown) => {
+            if (!this.getIsFromStage(event.sender)) {
+                this.setHeight(height);
+            }
+        });
         ipcMain.on("mcu:set-theme", (_event, theme: unknown) => this.setTheme(theme));
         ipcMain.on("mcu:ready", () => this.sendData());
         ipcMain.on("mcu:open-settings", () => {
@@ -198,7 +215,8 @@ export class UsageWindow {
         });
         ipcMain.on("mcu:move-follow", () => this.followMove());
         ipcMain.on("mcu:move-end", () => this.endMove());
-        ipcMain.on("mcu:resize-held", () => this.growWindow());
+        ipcMain.on("mcu:resize-held", () => this.showStage());
+        ipcMain.on("mcu:resize-settled", () => this.finishSettling());
         ipcMain.on("mcu:resize-move", () => this.followResize());
         ipcMain.on("mcu:resize-end", () => this.endResize());
     }
@@ -469,12 +487,13 @@ export class UsageWindow {
 
     // The panel has its own resize edges: Windows' sit mostly outside the window, so in a corner they're off screen
     private startResize(window: BrowserWindow, side: string): void {
+        this.dropStage();
         this.stopGlide();
         this.stopEasing();
         this.resize = this.describeResize(window, side);
 
         if (process.platform == "darwin") {
-            this.holdPage(window, this.resize);
+            this.raiseStage(this.resize);
         }
     }
 
@@ -501,7 +520,9 @@ export class UsageWindow {
         let tallest: number = Math.floor((area.height / this.contentHeight) * LAYOUT_WIDTH);
         let width: number = Math.min(this.core.getSettings().panelWidth, tallest);
 
-        if (this.resize == null && !this.isUserMoving && this.getPanelBounds(window).width != width) {
+        let isBusy: boolean = this.resize != null || this.stageStep != StageStep.Away || this.isUserMoving;
+
+        if (!isBusy && this.getPanelBounds(window).width != width) {
             let height: number = Math.ceil(this.contentHeight * (width / LAYOUT_WIDTH));
             let kept: Rectangle = this.keepOnScreen(getResizedBounds(this.describeResize(window, ""), width, height));
 
@@ -531,7 +552,7 @@ export class UsageWindow {
             }
             else if (this.heldBounds != null) {
                 this.heldBounds = getResizedBounds(this.resize, width, height);
-                this.window.webContents.send("mcu:resize-width", width);
+                this.stage!.webContents.send("mcu:resize-width", width);
             }
         }
     }
@@ -540,13 +561,12 @@ export class UsageWindow {
         if (this.resize != null && this.window != null && !this.window.isDestroyed()) {
             this.resize = null;
 
-            if (this.heldBounds != null) {
-                this.setPanelBounds(this.window, this.heldBounds);
-                this.heldBounds = null;
+            if (process.platform == "darwin") {
+                this.lowerStage(this.window);
             }
-
-            this.window.webContents.send("mcu:resize-release");
-            this.keepSize(this.window);
+            else {
+                this.keepSize(this.window);
+            }
         }
     }
 
@@ -570,25 +590,146 @@ export class UsageWindow {
 
     // ********** Resizing on a Mac **********
 
-    // A Mac can't keep the window and the page in step while the window's size changes, which shows as jitter and
-    // flashes. So the see-through window grows once, to the widest the panel can get, and only the page resizes until
-    // it's let go. The page first has to hold its size, or it would grow along with the window
-    private holdPage(window: BrowserWindow, resize: PanelResize): void {
-        window.webContents.send("mcu:resize-hold", {
+    // A Mac shows the old picture in the new window for a moment whenever a window's size changes, so the panel would
+    // jump or leave a strip behind. So while it's resized, a second copy of it, the stage, covers it in a see-through
+    // window with room for the widest it can get. Only the stage's page resizes, and the panel's own window changes
+    // size unseen. Each is always drawn before the other goes, so there's never a moment without one
+    private stage: BrowserWindow | null = null;
+    private stageStep: string = StageStep.Away;
+    private stageTimer: NodeJS.Timeout | null = null;
+
+    private getIsFromStage(sender: WebContents): boolean {
+        return this.stage != null && !this.stage.isDestroyed() && sender == this.stage.webContents;
+    }
+
+    // Made once the panel has opened, so it's ready before the first resize
+    private prepareStage(): void {
+        if (process.platform == "darwin" && (this.stage == null || this.stage.isDestroyed())) {
+            this.stage = this.buildWindow();
+            this.stage.setIgnoreMouseEvents(true);
+            this.applyLayer(this.stage);
+        }
+    }
+
+    private placeStage(stage: BrowserWindow, resize: PanelResize): void {
+        let width: number = Math.max(Math.ceil(getWidestFit(resize)), resize.minWidth, resize.startBounds.width);
+        let height: number = Math.ceil(this.contentHeight * (width / LAYOUT_WIDTH));
+
+        this.setPanelBounds(stage, getResizedBounds(resize, width, height));
+    }
+
+    // Draws the stage exactly over the panel, still unseen
+    private raiseStage(resize: PanelResize): void {
+        this.prepareStage();
+
+        let stage: BrowserWindow = this.stage!;
+
+        this.stageStep = StageStep.Drawing;
+        this.placeStage(stage, resize);
+        stage.setOpacity(0);
+        this.applyLayer(stage);
+        stage.showInactive();
+        stage.webContents.send("mcu:panel", this.buildData());
+        stage.webContents.send("mcu:resize-hold", {
             width: resize.startBounds.width,
             isRightFixed: getIsRightFixed(resize),
             isBottomFixed: getIsBottomFixed(resize)
         });
     }
 
-    private growWindow(): void {
-        if (this.resize != null && this.window != null && !this.window.isDestroyed()) {
+    // The stage is drawn: it shows first, and only then does the panel under it go
+    private showStage(): void {
+        if (this.stageStep == StageStep.Drawing && this.resize != null && this.window != null) {
+            let window: BrowserWindow = this.window;
             let start: Rectangle = this.resize.startBounds;
-            let width: number = Math.max(Math.ceil(getWidestFit(this.resize)), this.resize.minWidth, start.width);
-            let height: number = Math.ceil(this.contentHeight * (width / LAYOUT_WIDTH));
 
-            this.heldBounds = this.heldBounds ?? start;
-            this.setPanelBounds(this.window, getResizedBounds(this.resize, width, height));
+            this.stageStep = StageStep.Covering;
+            this.stage!.setOpacity(1);
+            this.stage!.moveTop();
+            this.setStageTimer(() => {
+                window.setOpacity(0);
+                this.stageStep = StageStep.Shown;
+                this.heldBounds = start;
+                this.followResize();
+            });
+        }
+    }
+
+    private setStageTimer(next: () => void): void {
+        this.stopStageTimer();
+        this.stageTimer = setTimeout(() => {
+            this.stageTimer = null;
+
+            if (this.window != null && !this.window.isDestroyed()) {
+                next();
+            }
+        }, STAGE_WAIT);
+    }
+
+    private stopStageTimer(): void {
+        if (this.stageTimer != null) {
+            clearTimeout(this.stageTimer);
+            this.stageTimer = null;
+        }
+    }
+
+    // Let go: the panel takes its new size under the stage, and its page says when it's drawn
+    private lowerStage(window: BrowserWindow): void {
+        let isShown: boolean = this.stageStep == StageStep.Shown;
+
+        this.stopStageTimer();
+
+        if (isShown && this.heldBounds != null) {
+            let bounds: Rectangle = this.heldBounds;
+
+            this.stageStep = StageStep.Settling;
+            this.heldBounds = null;
+            this.setPanelBounds(window, bounds);
+            window.webContents.send("mcu:resize-settle");
+        }
+        else {
+            this.clearStage(window);
+        }
+    }
+
+    private finishSettling(): void {
+        if (this.stageStep == StageStep.Settling && this.window != null && !this.window.isDestroyed()) {
+            let window: BrowserWindow = this.window;
+
+            this.stageStep = StageStep.Uncovering;
+            window.setOpacity(1);
+            this.setStageTimer(() => this.clearStage(window));
+        }
+    }
+
+    // Only now may the panel move, such as into a corner, since the stage would stay where it was
+    private clearStage(window: BrowserWindow): void {
+        let wasUsed: boolean = this.stageStep != StageStep.Away;
+
+        this.stopStageTimer();
+        this.stageStep = StageStep.Away;
+        this.heldBounds = null;
+
+        if (wasUsed) {
+            window.setOpacity(1);
+
+            if (this.stage != null && !this.stage.isDestroyed()) {
+                this.stage.hide();
+            }
+
+            this.keepSize(window);
+        }
+    }
+
+    // For when something else happens first, such as another press or the panel closing
+    private dropStage(): void {
+        if (this.stageStep != StageStep.Away && this.window != null && !this.window.isDestroyed()) {
+            if (this.heldBounds != null) {
+                this.setPanelBounds(this.window, this.heldBounds);
+            }
+
+            this.resize = null;
+            this.clearStage(this.window);
         }
     }
 
@@ -675,6 +816,10 @@ export class UsageWindow {
             }
 
             this.window.webContents.send("mcu:panel", this.buildData());
+
+            if (this.stageStep != StageStep.Away) {
+                this.stage!.webContents.send("mcu:panel", this.buildData());
+            }
         }
     }
 
@@ -687,7 +832,8 @@ export class UsageWindow {
 
     // ********** Window **********
 
-    private createWindow(): BrowserWindow {
+    // The panel's window, and on a Mac its stage's
+    private buildWindow(): BrowserWindow {
         let macOptions: BrowserWindowConstructorOptions = {};
 
         // A panel can float over a fullscreen app without taking its place in front. The last option lets the room
@@ -725,9 +871,20 @@ export class UsageWindow {
                 preload: this.preloadPath,
                 contextIsolation: true,
                 sandbox: true,
-                nodeIntegration: false
+                nodeIntegration: false,
+                // While a Mac resizes the panel, it and its stage both have to keep drawing unseen
+                backgroundThrottling: process.platform != "darwin"
             }
         });
+
+        window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+        window.webContents.on("will-navigate", (event) => event.preventDefault());
+        loadThemedPage(window, this.pagePath, this.core.getSettings().theme);
+        return window;
+    }
+
+    private createWindow(): BrowserWindow {
+        let window: BrowserWindow = this.buildWindow();
 
         // A pinned panel stays open when the user clicks elsewhere
         window.on("blur", () => {
@@ -743,9 +900,6 @@ export class UsageWindow {
             window.on("moved", () => this.settleMove(window));
         }
 
-        window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-        window.webContents.on("will-navigate", (event) => event.preventDefault());
-        loadThemedPage(window, this.pagePath, this.core.getSettings().theme);
         return window;
     }
 
@@ -852,9 +1006,9 @@ export class UsageWindow {
             if (this.resize != null) {
                 this.applyResize(this.getPanelBounds(window).width);
 
-                // Numbers that arrive in the middle of a resize can make the panel taller than its grown window
-                if (this.heldBounds != null && isTaller) {
-                    this.growWindow();
+                // Numbers that arrive in the middle of a resize can make the panel taller than its stage
+                if (this.stageStep != StageStep.Away && isTaller) {
+                    this.placeStage(this.stage!, this.resize);
                 }
             }
             else if (this.isUserMoving) {
@@ -945,7 +1099,7 @@ export class UsageWindow {
             let window: BrowserWindow = this.window;
 
             // Closed in the middle of a resize, it never heard the end of it
-            this.endResize();
+            this.dropStage();
             this.isClosing = false;
 
             if (this.userPosition != null) {
@@ -983,6 +1137,7 @@ export class UsageWindow {
             window!.focus();
             this.fade(window!, 0, 1, () => {
                 this.isOpening = false;
+                this.prepareStage();
             });
         }
     }
@@ -993,6 +1148,7 @@ export class UsageWindow {
         if (isOpen && !this.isClosing) {
             let window: BrowserWindow = this.window!;
 
+            this.dropStage();
             this.isClosing = true;
             this.isOpening = false;
             this.fade(window, window.getOpacity(), 0, () => {

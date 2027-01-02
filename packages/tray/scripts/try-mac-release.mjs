@@ -1,6 +1,6 @@
-// Letting go of the usage panel's edge on a Mac left a strip beside it for a moment, as its window shrank back. This
-// tries a few ways to stop that on the real panel, each with many drags by the real pointer, and counts the pictures
-// with anything drawn outside the panel. Run with: npx electron scripts/try-mac-release.mjs <folder for pictures>
+// Grabbing or letting go of the usage panel's edge on a Mac could make it jump or leave a strip beside it. This drags
+// every kind of edge of the real panel with the real pointer, and counts the pictures that don't show exactly one
+// whole panel. Run with: npx electron scripts/try-mac-release.mjs <folder for pictures>
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -12,14 +12,9 @@ import sharp from "sharp";
 const OUT_DIR = path.resolve(process.argv.at(-1));
 const ROOM = 10;
 const PAUSE = 0.7;
-const SETTLE_TIME = 100;
-
 const WAYS = {
-    now: "as the app does it now",
-    repaint: "draws the page again after shrinking",
-    settled: "shrinks a moment after letting go",
-    layer: "the panel gets a layer of its own",
-    both: "a layer of its own, and shrinks a moment later"
+    app: "as the app does it",
+    slower: "with the panel and its stage showing together for longer"
 };
 
 for (let event of ["uncaughtException", "unhandledRejection"]) {
@@ -68,22 +63,15 @@ const core = {
 
 // ********** Ways to Let Go **********
 
-async function useWay(way, window) {
-    let endResize = panel.endResize.bind(panel);
-
-    if (way == "repaint") {
-        panel.endResize = () => {
-            endResize();
-            window.webContents.invalidate();
+function useWay(way) {
+    if (way == "slower") {
+        panel.setStageTimer = (next) => {
+            panel.stopStageTimer();
+            panel.stageTimer = setTimeout(() => {
+                panel.stageTimer = null;
+                next();
+            }, 120);
         };
-    }
-
-    if (way == "settled" || way == "both") {
-        panel.endResize = () => setTimeout(endResize, SETTLE_TIME);
-    }
-
-    if (way == "layer" || way == "both") {
-        await window.webContents.insertCSS(".frame { will-change: transform; }");
     }
 }
 
@@ -187,17 +175,23 @@ async function tryWay(way, window) {
     let shots = [];
     let isDone = false;
 
-    // Narrower and back by the right edge, then by the left, then by the bottom right corner
-    for (let i = 0; i < 3; i++) {
-        drags.push([right, y, -60, 0], [right - 60, y, 60, 0]);
-    }
+    let slim = Math.round(start.height * ((start.width - 60) / start.width));
+    let drop = start.height - slim;
+    let middle = start.x + 150;
 
-    for (let i = 0; i < 2; i++) {
+    // Each narrower and back. Mostly by the left and top, where the window's own corner moves too
+    drags.push([right, y, -60, 0], [right - 60, y, 60, 0]);
+
+    for (let i = 0; i < 4; i++) {
         drags.push([start.x - 3, y, 60, 0], [start.x + 57, y, -60, 0]);
     }
 
-    drags.push([right, start.y + start.height + 2, -60, 0],
-               [right - 60, start.y + Math.round(start.height * ((start.width - 60) / start.width)) + 2, 60, 0]);
+    for (let i = 0; i < 2; i++) {
+        drags.push([middle, start.y - 3, 0, drop], [middle, start.y + drop - 3, 0, -drop]);
+        drags.push([start.x - 3, start.y - 3, 60, drop], [start.x + 57, start.y + drop - 3, -60, -drop]);
+    }
+
+    drags.push([right, start.y + start.height + 2, -60, 0], [right - 60, start.y + slim + 2, 60, 0]);
 
     let problem = "none";
     let dragging = dragPointer(drags).catch((error) => {
@@ -264,19 +258,17 @@ async function run() {
         settings = mergeSettings({ theme: "light", panelPosition: { x: area.x + 360, y: area.y + 30 } });
         panel = new UsageWindow(core, path.resolve("."), () => null, () => true);
 
-        let known = BrowserWindow.getAllWindows();
-
         panel.toggle({ x: 0, y: 0, width: 0, height: 0 });
         await wait(1200);
 
-        let window = BrowserWindow.getAllWindows().find((other) => !known.includes(other));
+        let window = panel.window;
 
         // Stays open when the pointer clicks elsewhere
         window.removeAllListeners("blur");
-        await useWay(way, window);
-        await wait(300);
+        useWay(way);
         await tryWay(way, window);
         window.destroy();
+        panel.stage.destroy();
         panel = null;
         forgetPanel();
     }

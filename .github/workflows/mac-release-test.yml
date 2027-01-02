@@ -1,5 +1,5 @@
-# Compares ways of letting go of the usage panel's edge on a real Mac. Starts by itself when its script changes, and is
-# only here until one is picked
+# Looks for flickers as the usage panel is resized on a real Mac. Starts by itself when its script changes, and is only
+# here until there are none
 name: Mac Release Test
 
 on:

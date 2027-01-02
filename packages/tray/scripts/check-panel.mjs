@@ -170,15 +170,21 @@ async function click(window, id) {
     await wait(700);
 }
 
-// Where the panel is drawn on the screen, which on a Mac isn't the same as its window
+// Where the panel is drawn on the screen. While a Mac resizes it, that's in its stage's window
 async function getDrawn(window) {
     let code = `(() => {
         let box = document.getElementById("frame").getBoundingClientRect();
         let panel = document.getElementById("panel").getBoundingClientRect();
         return [box.left, box.top, box.right, box.bottom, panel.width];
     })()`;
-    let bounds = window.getBounds();
-    let [left, top, right, bottom, content] = await window.webContents.executeJavaScript(code);
+    let shown = window;
+
+    if (window.getOpacity() == 0) {
+        shown = panel.stage;
+    }
+
+    let bounds = shown.getBounds();
+    let [left, top, right, bottom, content] = await shown.webContents.executeJavaScript(code);
 
     return { left: bounds.x + left, top: bounds.y + top, right: bounds.x + right, bottom: bounds.y + bottom,
              width: right - left, content };
@@ -269,6 +275,8 @@ async function checkUse(window) {
         await checkPageResize(window, "right", 5, 30);
         await checkPageResize(window, "left", 5, -30);
         await checkPageResize(window, "bottom-right", 3, 20);
+        report("The stage goes away after resizing", window.getOpacity() == 1 && !panel.stage.isVisible(),
+               `panel's opacity: ${window.getOpacity()}, stage showing: ${panel.stage.isVisible()}`, true);
     }
     else {
         await checkPageResize(window, "right", 0, 30);
@@ -559,8 +567,7 @@ async function check() {
     panel.toggle({ x: 0, y: 0, width: 0, height: 0 });
     await wait(1800);
 
-    let window = BrowserWindow.getAllWindows()[0];
-
+    let window = panel.window;
     let blurListeners = window.listeners("blur");
 
     window.removeAllListeners("blur");

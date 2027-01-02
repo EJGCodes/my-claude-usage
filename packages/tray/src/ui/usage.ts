@@ -24,7 +24,8 @@ type PanelData = {
     theme: string;
 };
 
-// The panel's size while it's resized on a Mac, inside a window bigger than it, and the sides that stay put
+// The size of the panel's stand-in while it's resized on a Mac, and the sides that stay put: see stage in
+// usage-window.ts
 type Hold = {
     width: number;
     isRightFixed: boolean;
@@ -45,7 +46,9 @@ type Bridge = {
     startResize: (side: string) => void;
     onResizeHold: (listener: (hold: Hold) => void) => void;
     onResizeWidth: (listener: (width: number) => void) => void;
-    onResizeRelease: (listener: () => void) => void;
+    onResizeSettle: (listener: () => void) => void;
+    sayResizeHeld: () => void;
+    sayResizeSettled: () => void;
     moveResize: () => void;
     endResize: () => void;
     setHeight: (height: number) => void;
@@ -65,11 +68,10 @@ const LAYOUT_WIDTH = 340;
 // The see-through room around the panel on a Mac, as in usage.css and usage-window.ts
 const MAC_ROOM = 10;
 
-// How long a let go panel waits for its window to shrink around it, in case it never hears
-const RELEASE_WAIT = 500;
+// The longest a page waits for its frames to be drawn
+const DRAW_WAIT = 120;
 
 let hold: Hold | null = null;
-let isReleasing: boolean = false;
 
 function getElement(id: string): HTMLElement {
     return document.getElementById(id)!;
@@ -322,8 +324,7 @@ function applyScale(): void {
 
 // ********** Resizing on a Mac **********
 
-// Keeps the panel at this size against the sides that stay put, whatever size its window is: see holdPage in
-// usage-window.ts
+// Keeps the panel at this size against the sides that stay put, whatever size its window is
 function applyHold(): void {
     let frame: HTMLElement = getElement("frame");
 
@@ -357,30 +358,19 @@ function setHoldWidth(width: number): void {
     }
 }
 
-function dropHold(): void {
-    hold = null;
-    isReleasing = false;
-    applyHold();
-}
-
-// Once the window is the panel's size again the panel fills it as before; any sooner and it would show at the bigger
-// window's size for a moment
-function tryDropHold(): void {
-    if (hold != null && isReleasing && Math.abs(getWindowWidth() - hold.width) <= 1) {
-        dropHold();
-    }
-}
-
-function releaseHold(): void {
-    let released: Hold | null = hold;
-
-    isReleasing = hold != null;
-    tryDropHold();
-    window.setTimeout(() => {
-        if (hold != null && hold == released) {
-            dropHold();
+// Once what's on the page now has reached the screen: the first frame draws it and the second comes after. A page
+// that's out of sight may not draw frames at all, so it never waits long
+function runOnceDrawn(next: () => void): void {
+    let isDone: boolean = false;
+    let finish = (): void => {
+        if (!isDone) {
+            isDone = true;
+            next();
         }
-    }, RELEASE_WAIT);
+    };
+
+    requestAnimationFrame(() => requestAnimationFrame(() => finish()));
+    window.setTimeout(() => finish(), DRAW_WAIT);
 }
 
 // ********** Dragging **********
@@ -517,10 +507,7 @@ getElement("fableSwitch").addEventListener("change", (event) => {
 getElement("themeToggle").addEventListener("click", () => toggleTheme());
 // The content reflows as the panel is made wider or narrower, so its height is reported whenever it changes
 new ResizeObserver(() => fitWindow()).observe(getElement("panel"));
-window.addEventListener("resize", () => {
-    tryDropHold();
-    applyScale();
-});
+window.addEventListener("resize", () => applyScale());
 applyScale();
 attachResizeEdges();
 attachFocusRings();
@@ -531,10 +518,10 @@ if (getIsMac()) {
 
 bridge.onResizeHold((next) => {
     hold = next;
-    isReleasing = false;
     applyHold();
+    runOnceDrawn(() => bridge.sayResizeHeld());
 });
 bridge.onResizeWidth((width) => setHoldWidth(width));
-bridge.onResizeRelease(() => releaseHold());
+bridge.onResizeSettle(() => runOnceDrawn(() => bridge.sayResizeSettled()));
 bridge.onPanel((data) => render(data));
 bridge.ready();

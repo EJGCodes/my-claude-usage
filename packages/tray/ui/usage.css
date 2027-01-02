@@ -39,7 +39,7 @@ html {
 }
 
 /* On a Mac the window is see-through and a little bigger than the panel, so the frame draws the color, and its resize
-   edges reach outside the panel: see holdPage in usage-window.ts */
+   edges reach outside the panel: see stage in usage-window.ts */
 .is-mac {
     --room: 0.625rem;
 
@@ -59,6 +59,9 @@ html:has(> .is-mac) {
     background: var(--background);
 
     transition: background-color 200ms ease-out;
+
+    /* A layer of its own. Without it a strip of the old size stays beside the panel when it's let go narrower */
+    will-change: transform;
 }
 
 .is-mac .frame::after {
