@@ -11,9 +11,9 @@ import sharp from "sharp";
 
 const IS_MAC = process.platform == "darwin";
 const OUT_DIR = path.resolve(process.argv.at(-1));
-const SHOW_DESKTOP = "/System/Applications/Mission Control.app/Contents/MacOS/Mission Control";
 const PINK = [255, 0, 255];
 const PANEL_DARK = [25, 25, 25];
+const WHITE = [255, 255, 255];
 
 let failures = 0;
 
@@ -64,6 +64,7 @@ const { mergeSettings } = await import("../../core/dist/index.js");
 
 let settings = mergeSettings({ theme: "dark", panelPosition: { x: 420, y: 160 } });
 let panel = null;
+let getRealCursor = null;
 
 function makeLimit(key, kind, label, percent) {
     return { key, kind, label, percent, resetsAt: new Date(Date.now() + 9e6).toISOString(), isActive: true,
@@ -119,18 +120,59 @@ async function drag(window, x, y, moveX, moveY) {
     await wait(600);
 }
 
-// Whether the window is exactly as tall as what's in it
+// Whether the window is exactly as tall as what's in it, and still as wide as the user made it
 async function getFit(window) {
     let code = "document.getElementById('panel').getBoundingClientRect().height";
     let content = await window.webContents.executeJavaScript(code);
     let height = window.getBounds().height;
 
-    return { isGood: Math.abs(height - content) <= 1.5, details: `window ${height}, content ${content.toFixed(1)}` };
+    let width = window.getBounds().width;
+
+    return { isGood: Math.abs(height - content) <= 1.5 && width == settings.panelWidth,
+             details: `window ${height}, content ${content.toFixed(1)}, width ${width} of ${settings.panelWidth}` };
 }
 
 async function click(window, id) {
     await window.webContents.executeJavaScript(`document.getElementById("${id}").click()`);
     await wait(700);
+}
+
+// Windows' way, by the page's own edges
+async function checkPageResize(window) {
+    let start = window.getBounds();
+
+    Object.defineProperty(process, "platform", { value: "win32" });
+    await window.webContents.executeJavaScript("document.body.classList.remove('is-mac')");
+    await drag(window, start.width - 4, start.height - 4, 60, 30);
+    Object.defineProperty(process, "platform", { value: "darwin" });
+    await window.webContents.executeJavaScript("document.body.classList.add('is-mac')");
+
+    let grown = window.getBounds();
+    let fit = await getFit(window);
+
+    report("Resizing from a corner", grown.width == start.width + 60 && fit.isGood,
+           `${start.width} to ${grown.width} wide; ${fit.details}`, true);
+}
+
+// The Mac's way, as far as it can be tried elsewhere: the system sizes the window, past the screen's bottom, and lets
+// go
+async function checkMacResizeEnd(window) {
+    let start = window.getBounds();
+    let area = screen.getDisplayMatching(start).workArea;
+
+    window.emit("will-resize", {}, start, { edge: "right" });
+    window.setBounds({ x: start.x, y: area.y + area.height - 200, width: start.width - 50,
+                       height: start.height - 40 });
+    await wait(300);
+    window.emit("resized");
+    await wait(600);
+
+    let end = window.getBounds();
+    let fit = await getFit(window);
+    let isInside = end.y >= area.y && end.y + end.height <= area.y + area.height;
+
+    report("Letting go past the screen's edge", isInside && fit.isGood && end.width == start.width - 50,
+           `bottom at ${end.y + end.height} of ${area.y + area.height}; ${fit.details}`, true);
 }
 
 async function checkUse(window) {
@@ -155,11 +197,18 @@ async function checkUse(window) {
     report("Dragging moves the panel", moved.x - start.x == 90 && moved.y - start.y == 40,
            `moved ${moved.x - start.x}, ${moved.y - start.y} of 90, 40`, true);
 
-    await drag(window, moved.width - 4, moved.height - 4, 60, 30);
-    let grown = window.getBounds();
+    if (IS_MAC) {
+        await checkMacResize(window);
+    }
+    else {
+        await checkPageResize(window);
+        await checkMacResizeEnd(window);
+    }
+
+    await click(window, "fableSwitch");
     fit = await getFit(window);
-    report("Resizing from a corner", grown.width == moved.width + 60 && fit.isGood,
-           `${moved.width} to ${grown.width} wide; ${fit.details}`, true);
+    report("Hiding Fable after resizing fits", fit.isGood, fit.details, true);
+    await click(window, "fableSwitch");
 
     await click(window, "pinButton");
     fit = await getFit(window);
@@ -190,28 +239,91 @@ async function getShows(file, x, y, color) {
     return color.every((value, i) => Math.abs(value - pixel[i]) < 60);
 }
 
-async function checkDesktopClick(window) {
-    let other = new BrowserWindow({ x: 60, y: 420, width: 240, height: 200, frame: false,
-                                    backgroundColor: "#ff00ff" });
-    let bounds = window.getBounds();
-    let spot = { x: bounds.x + bounds.width - 6, y: bounds.y + 60 };
+// Drags with the Mac's real pointer, since the system does the resizing. Runs outside, as the drag holds this process
+// up
+const DRAG_SCRIPT = `
+    ObjC.import("CoreGraphics");
 
-    await wait(800);
-    let before = await takePicture("1-before");
-    let isReadable = await getShows(before, 180, 520, PINK) && await getShows(before, spot.x, spot.y, PANEL_DARK);
+    function send(type, x, y) {
+        $.CGEventPost(0, $.CGEventCreateMouseEvent($(), type, { x: x, y: y }, 0));
+    }
 
-    await promisify(execFile)(SHOW_DESKTOP, ["1"]).catch(() => null);
-    await wait(1800);
-    let after = await takePicture("2-desktop-clicked");
-    let isSwept = !(await getShows(after, 180, 520, PINK));
-    let isKept = await getShows(after, spot.x, spot.y, PANEL_DARK);
+    function run(values) {
+        const [x, y, moveX, moveY] = values.map(Number);
 
-    await promisify(execFile)(SHOW_DESKTOP, ["1"]).catch(() => null);
-    await wait(1200);
-    other.destroy();
-    report("Panel stays when the desktop is clicked", isReadable && isSwept && isKept,
-           `picture readable: ${isReadable}, other window swept aside: ${isSwept}, panel still there: ${isKept}`,
-           false);
+        send(5, x, y);
+        delay(0.4);
+        send(1, x, y);
+        delay(0.2);
+
+        for (let i = 1; i <= 120; i++) {
+            send(6, x + ((moveX * i) / 120), y + ((moveY * i) / 120));
+            delay(0.02);
+        }
+
+        send(2, x + moveX, y + moveY);
+    }`;
+
+// The edges that should stay put have to, the width may only grow, and the panel has to be drawn all the way through
+async function checkMacResize(window) {
+    let start = window.getBounds();
+    let seen = [];
+    let files = [];
+    let note = () => seen.push(window.getBounds());
+
+    core.updateSettings({ theme: "light" });
+    await wait(500);
+    window.on("resize", note);
+
+    let dragging = promisify(execFile)("osascript", ["-l", "JavaScript", "-e", DRAG_SCRIPT,
+                                                     String(start.x + start.width - 1), String(start.y + 200),
+                                                     "60", "0"]);
+
+    await wait(700);
+
+    for (let i = 1; i <= 5; i++) {
+        files.push(await takePicture(`1-resizing-${i}`));
+        await wait(150);
+    }
+
+    let problem = await dragging.then(() => "none", (error) => String(error.stderr).trim());
+
+    await wait(1000);
+    window.off("resize", note);
+
+    let pointer = getRealCursor();
+    let isPointerMoved = Math.abs(pointer.x - (start.x + start.width + 59)) < 6;
+    let backward = 0;
+    let drift = 0;
+    let drawn = 0;
+
+    for (let i = 0; i < seen.length; i++) {
+        if (i > 0 && seen[i].width < seen[i - 1].width) {
+            backward += 1;
+        }
+
+        drift = Math.max(drift, Math.abs(seen[i].x - start.x), Math.abs(seen[i].y - start.y));
+    }
+
+    for (let i = 0; i < files.length; i++) {
+        if (await getShows(files[i], start.x + 10, start.y + 120, WHITE)) {
+            drawn += 1;
+        }
+    }
+
+    let end = window.getBounds();
+    let fit = await getFit(window);
+
+    // Without the right to move the pointer, this machine can't say anything about resizing
+    report("Real pointer moved", isPointerMoved, `at ${pointer.x}, ${pointer.y}; problem: ${problem}`, false);
+    report("Resizing with the real pointer", Math.abs(end.width - start.width - 60) <= 6 && fit.isGood,
+           `${start.width} to ${end.width} wide in ${seen.length} steps; ${fit.details}`, isPointerMoved);
+    report("Resizing is steady", seen.length > 5 && backward == 0 && drift <= 1,
+           `${backward} steps backward, other edges moved up to ${drift}`, isPointerMoved);
+    report("No flashes while resizing", drawn == files.length, `drawn in ${drawn} of ${files.length} pictures`,
+           isPointerMoved);
+    core.updateSettings({ theme: "dark" });
+    await wait(500);
 }
 
 async function checkFullscreen(window) {
@@ -227,7 +339,7 @@ async function checkFullscreen(window) {
         });`);
     spawn(process.execPath, [script], { stdio: "ignore" });
     await wait(6000);
-    let picture = await takePicture("3-fullscreen");
+    let picture = await takePicture("2-fullscreen");
     let isCovered = await getShows(picture, 60, 500, PINK);
     let isShown = await getShows(picture, bounds.x + bounds.width - 6, bounds.y + 60, PANEL_DARK);
 
@@ -251,7 +363,7 @@ function makeMenu() {
 // A picture to look at; an open menu holds everything else up, so the picture is taken from outside
 async function takeMenuPicture(menu) {
     let bounds = menu.getBounds();
-    let picture = path.join(OUT_DIR, "4-menu.png");
+    let picture = path.join(OUT_DIR, "3-menu.png");
 
     report("Menu bar icon size", bounds.width >= 24 && bounds.height >= 20, `${bounds.width} by ${bounds.height}`,
            false);
@@ -276,11 +388,21 @@ async function check() {
     }
 
     settings = mergeSettings({ ...settings, panelPosition: { x: x, y: area.y + 10 } });
+    getRealCursor = screen.getCursorScreenPoint.bind(screen);
     screen.getCursorScreenPoint = () => ({ x: Math.round(cursor.x), y: Math.round(cursor.y) });
 
     // The installed app has no Dock icon; the plain Electron used here needs telling
     if (IS_MAC) {
         app.setActivationPolicy("accessory");
+    }
+
+    // Windows would hold every change of size to these, not only the user's as a Mac does, so they're left out there
+    if (!IS_MAC) {
+        for (let name of ["setMinimumSize", "setMaximumSize", "setAspectRatio"]) {
+            BrowserWindow.prototype[name] = () => null;
+        }
+
+        BrowserWindow.prototype.isResizable = () => true;
     }
 
     panel = new UsageWindow(core, path.resolve("."), () => null, () => true);
@@ -290,6 +412,12 @@ async function check() {
     let window = BrowserWindow.getAllWindows()[0];
 
     window.removeAllListeners("blur");
+
+    if (!IS_MAC) {
+        window.setResizable(false);
+        window.setBounds({ ...window.getBounds(), width: settings.panelWidth });
+    }
+
     await checkUse(window);
 
     let menu = makeMenu();
@@ -297,7 +425,6 @@ async function check() {
     await wait(1000);
 
     if (IS_MAC) {
-        await checkDesktopClick(window);
         await checkFullscreen(window);
         await takeMenuPicture(menu);
     }

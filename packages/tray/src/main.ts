@@ -8,6 +8,7 @@ import type { ClaudeCodeLogin, Settings } from "@mcu/core";
 import { APP_ID } from "./app-identity.ts";
 import { applySettingChanges } from "./app-settings.ts";
 import { CopyUsage } from "./copy-usage.ts";
+import { ejectDownload } from "./download-eject.ts";
 import { findAncestors } from "./focus-check.ts";
 import { removeIntegrations } from "./remove-integrations.ts";
 import { renewClaudeCodeLogin } from "./login-renewer.ts";
@@ -98,6 +99,7 @@ async function startApp(): Promise<void> {
 
         menu.refresh();
         applyLoginItem(core.getSettings());
+        ejectDownload();
 
         // A shortcut another app took since it was saved is left off; Settings says so when it's set again
         copyUsage.trySetShortcut(core.getSettings().copyUsageShortcut);

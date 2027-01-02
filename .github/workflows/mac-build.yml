@@ -87,10 +87,39 @@ jobs:
                   if-no-files-found: error
                   retention-days: 30
 
-            # Uses the real panel: dragging, resizing, hiding Fable, a fullscreen app, and a click on the desktop. Results
-            # show on the run's page. It ends by taking a picture of the open menu and stopping itself, so the count of
-            # failures comes from a file
+            # Installs from the .dmg the way a person does, then opens the app, which should eject it
+            - name: Check that the download ejects
+              working-directory: packages/tray/build/release
+              timeout-minutes: 3
+              env:
+                  MCU_DATA_DIR: ${{ runner.temp }}/mcu-install
+              run: |
+                  hdiutil attach My-Claude-Usage-*-arm64.dmg
+                  cp -R "/Volumes/My Claude Usage"*/"My Claude Usage.app" /Applications/
+                  log="$RUNNER_TEMP/install.log"
+                  "/Applications/My Claude Usage.app/Contents/MacOS/My Claude Usage" > "$log" 2>&1 &
+                  app=$!
+                  result="NOT OK. The disk was still there after 30 seconds"
+
+                  for _ in $(seq 30); do
+                      if ! ls -d "/Volumes/My Claude Usage"* > /dev/null 2>&1; then
+                          result="OK. The disk was ejected"
+                          break
+                      fi
+
+                      sleep 1
+                  done
+
+                  kill "$app"
+                  cat "$log"
+                  echo "::notice title=Download ejects::$result"
+                  [[ "$result" == OK* ]]
+
+            # Uses the real panel: dragging, resizing with the real pointer, hiding Fable, and a fullscreen app.
+            # Results show on the run's page. It ends by taking a picture of the open menu and stopping itself, so the
+            # count of failures comes from a file
             - name: Check the usage panel
+              if: success() || failure()
               working-directory: packages/tray
               timeout-minutes: 3
               run: |

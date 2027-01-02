@@ -95,8 +95,10 @@ body::after {
     cursor: nesw-resize;
 }
 
-/* Locked in Settings, the size stays as it is */
-.is-locked .resize-edge {
+/* Locked in Settings, the size stays as it is. A Mac has its own resize edges: see applyMacResizing in
+   usage-window.ts */
+.is-locked .resize-edge,
+.is-mac .resize-edge {
     display: none;
 }
 
