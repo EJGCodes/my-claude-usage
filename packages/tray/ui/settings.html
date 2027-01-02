@@ -13,7 +13,7 @@
         <a class="skip-link" href="#settingsMain">Skip to settings</a>
         <header class="settings-header">
             <h1 class="settings-title">Settings</h1>
-            <button id="themeToggle" class="icon-button" type="button" aria-label="Switch to dark mode">
+            <button id="themeToggle" class="icon-button quiet-button" type="button" aria-label="Switch to dark mode">
                 <span id="themeIcon" class="icon icon-moon" aria-hidden="true"></span>
             </button>
         </header>
@@ -346,6 +346,47 @@
                             <input type="checkbox" data-setting="isPanelOnTop" />
                             <span class="row-label">Keep the pinned panel above other windows</span>
                         </label>
+                    </div>
+                </div>
+
+                <div class="subsection">
+                    <h3 class="subsection-title">Panel size</h3>
+                    <div class="option option-plain">
+                        <p class="row-label group-label">Size</p>
+                        <div data-number="panelWidth" data-name="Panel size" data-min="80" data-max="200"
+                             data-scale="3.4"></div>
+                        <p class="row-hint">100% is the app's default. Dragging the panel's edges changes this too.</p>
+                    </div>
+                    <div class="option option-plain">
+                        <p id="presetsLabel" class="row-label group-label">Presets</p>
+                        <div id="sizePresets" class="size-row" role="group" aria-labelledby="presetsLabel"></div>
+                        <ul id="savedSizes" class="size-row saved-sizes" aria-label="Your presets"
+                            hidden="hidden"></ul>
+                        <button id="saveSize" class="text-button size-button" type="button">Save as a preset</button>
+                        <p id="saveSizeHint" class="row-hint"></p>
+                    </div>
+                    <div class="option">
+                        <label class="check-row">
+                            <input type="checkbox" data-setting="isPanelSizeLocked" />
+                            <span class="row-label">Lock the panel at its current size</span>
+                        </label>
+                        <p class="row-hint">Its edges stop resizing it. You can still change the size here.</p>
+                    </div>
+                    <div class="option option-plain">
+                        <p class="row-label group-label">Smallest size</p>
+                        <div data-number="panelMinWidth" data-name="Smallest panel size" data-min="80" data-max="200"
+                             data-scale="3.4"></div>
+                    </div>
+                    <div class="option option-plain">
+                        <p class="row-label group-label">Largest size</p>
+                        <div data-number="panelMaxWidth" data-name="Largest panel size" data-min="80" data-max="200"
+                             data-scale="3.4"></div>
+                        <p class="row-hint">The panel stays between these two, and presets outside them are off.</p>
+                    </div>
+                    <div class="option option-plain">
+                        <button id="resetSize" class="text-button" type="button">Reset panel size</button>
+                        <p class="row-hint">Goes back to 100%, unlocked, with the limits at 80% and 200%. Your own
+                            presets stay.</p>
                     </div>
                 </div>
 

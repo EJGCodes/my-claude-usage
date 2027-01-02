@@ -1,3 +1,4 @@
+import { attachPanelSize, fillPanelSize } from "./panel-size.ts";
 import { showTheme } from "./theme.ts";
 
 // The settings page: builds the number controls, fills every control from the stored settings, and saves each
@@ -187,8 +188,31 @@ function getControlValue(control: NumberControl): number | null {
     return value;
 }
 
+// The panel's size stays between its limits, and neither limit can pass the other
+function setPanelLimits(control: NumberControl): void {
+    let smallest: number = Math.round(Number(current.panelMinWidth) / control.scale);
+    let largest: number = Math.round(Number(current.panelMaxWidth) / control.scale);
+
+    if (control.setting == "panelWidth" || control.setting == "panelMaxWidth") {
+        control.minimum = smallest;
+    }
+
+    if (control.setting == "panelWidth" || control.setting == "panelMinWidth") {
+        control.maximum = largest;
+    }
+
+    control.rangeInput.min = String(control.minimum);
+    control.rangeInput.max = String(control.maximum);
+    control.textInput.min = String(control.minimum);
+    control.textInput.max = String(control.maximum);
+}
+
 function fillNumberControl(control: NumberControl): void {
     let value: number | null = getControlValue(control);
+
+    if (control.setting.startsWith("panel")) {
+        setPanelLimits(control);
+    }
 
     // A box the user is typing in keeps what they typed
     if (value != null && document.activeElement != control.textInput) {
@@ -255,6 +279,7 @@ function fill(data: SettingsData): void {
     showSavedTheme(String(current.theme ?? "light"));
     fillHistoryRepair();
     fillShortcut();
+    fillPanelSize(current, save);
     getElement("versionText").textContent = `Version: My Claude Usage ${data.version}`;
 }
 
@@ -374,7 +399,7 @@ function saveNumberValue(control: NumberControl, value: number): void {
         save({ [control.setting]: slots });
     }
     else {
-        save({ [control.setting]: value * control.scale });
+        save({ [control.setting]: Math.round(value * control.scale) });
     }
 }
 
@@ -386,7 +411,11 @@ function onTextLeave(control: NumberControl): void {
     if (isValid) {
         showError(control, null);
         control.rangeInput.value = String(value);
-        saveNumberValue(control, value);
+
+        // Leaving it as it was saves nothing, since a stored size can be finer than the whole number shown
+        if (value != getControlValue(control)) {
+            saveNumberValue(control, value);
+        }
     }
     else {
         showError(control, `Use a whole number from ${control.minimum} to ${control.maximum}.`);
@@ -519,6 +548,7 @@ function toggleTheme(): void {
 // ********** Lifecycle **********
 
 function attachListeners(): void {
+    attachPanelSize(() => current, save);
     let inputs: HTMLInputElement[] = getSimpleInputs();
 
     for (let i = 0; i < inputs.length; i++) {

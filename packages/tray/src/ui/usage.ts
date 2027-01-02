@@ -17,6 +17,7 @@ type PanelData = {
     isPinned: boolean;
     edges: string[];
     isSnapped: boolean;
+    isSizeLocked: boolean;
     lastCheck: string | null;
     isStale: boolean;
     loginHelp: string | null;
@@ -31,6 +32,9 @@ type Bridge = {
     copyUsage: () => Promise<boolean>;
     setFableShown: (isShown: boolean) => void;
     setPinned: (isPinned: boolean) => void;
+    startResize: (side: string) => void;
+    moveResize: () => void;
+    endResize: () => void;
     setHeight: (height: number) => void;
     setTheme: (theme: string) => void;
 };
@@ -42,6 +46,13 @@ let copyTimer: number | null = null;
 // How long the button says "Copied!" before it says "Copy usage info" again
 const COPIED_TIME = 2000;
 
+// The width the panel is laid out at, as in usage.css and usage-window.ts
+const LAYOUT_WIDTH = 340;
+
+function getScale(): number {
+    return window.innerWidth / LAYOUT_WIDTH;
+}
+
 function getElement(id: string): HTMLElement {
     return document.getElementById(id)!;
 }
@@ -49,11 +60,12 @@ function getElement(id: string): HTMLElement {
 // ********** Limits **********
 
 // A smaller line under the limit, when there's something to say
-function appendNote(item: HTMLLIElement, text: string | null): void {
+// className sets its look: "limit-note muted-text" for which apps used it, "limit-note limit-pace" for the pace
+function appendNote(item: HTMLLIElement, text: string | null, className: string): void {
     if (text != null) {
         let note: HTMLParagraphElement = document.createElement("p");
 
-        note.className = "limit-note muted-text";
+        note.className = className;
         note.textContent = text;
         item.append(note);
     }
@@ -84,8 +96,8 @@ function buildLimitItem(limit: PanelLimit): HTMLLIElement {
 
     bar.append(fill);
     item.append(title, bar, details);
-    appendNote(item, limit.usedBy);
-    appendNote(item, limit.pace);
+    appendNote(item, limit.usedBy, "limit-note muted-text");
+    appendNote(item, limit.pace, "limit-note limit-pace");
 
     return item;
 }
@@ -261,12 +273,49 @@ function toggleTheme(): void {
     bridge.setTheme(next);
 }
 
+// ********** Resizing **********
+
+// Scales the panel to the window in the same frame the window changes size, so the two are never out of step. Zoom
+// draws the text at its new size; a transform would stretch it, which looks blurry
+function applyScale(): void {
+    getElement("panel").style.zoom = String(getScale());
+}
+
+// Holding the pointer on an edge or corner resizes the panel; the app follows the pointer, since the window moves
+// under it as it grows
+function attachResizeEdge(edge: HTMLElement): void {
+    edge.addEventListener("pointerdown", (event) => {
+        if (event.button == 0) {
+            edge.classList.add("is-held");
+            edge.setPointerCapture(event.pointerId);
+            bridge.startResize(edge.dataset.resize!);
+        }
+    });
+    edge.addEventListener("pointermove", (event) => {
+        if (edge.hasPointerCapture(event.pointerId)) {
+            bridge.moveResize();
+        }
+    });
+    edge.addEventListener("lostpointercapture", () => {
+        edge.classList.remove("is-held");
+        bridge.endResize();
+    });
+}
+
+function attachResizeEdges(): void {
+    let edges: HTMLElement[] = Array.from(document.querySelectorAll<HTMLElement>("[data-resize]"));
+
+    for (let i = 0; i < edges.length; i++) {
+        attachResizeEdge(edges[i]!);
+    }
+}
+
 // ********** Lifecycle **********
 
 // The content's own height, borders included: the page's scroll height never drops below the window's, so the panel
 // could grow but never shrink back, such as after Fable is hidden
 function fitWindow(): void {
-    bridge.setHeight(Math.ceil(document.body.getBoundingClientRect().height));
+    bridge.setHeight(getElement("panel").getBoundingClientRect().height / getScale());
 }
 
 function render(data: PanelData): void {
@@ -279,6 +328,7 @@ function render(data: PanelData): void {
     renderLastCheck(data);
     renderPin(data.isPinned);
     renderEdges(data.edges, data.isSnapped);
+    document.body.classList.toggle("is-locked", data.isSizeLocked);
 
     // Measured right away, not on the next frame: a panel that's still hidden while it opens may not draw frames
     fitWindow();
@@ -301,6 +351,9 @@ getElement("fableSwitch").addEventListener("change", (event) => {
 });
 getElement("themeToggle").addEventListener("click", () => toggleTheme());
 // The content reflows as the panel is made wider or narrower, so its height is reported whenever it changes
-new ResizeObserver(() => fitWindow()).observe(document.body);
+new ResizeObserver(() => fitWindow()).observe(getElement("panel"));
+window.addEventListener("resize", () => applyScale());
+applyScale();
+attachResizeEdges();
 bridge.onPanel((data) => render(data));
 bridge.ready();

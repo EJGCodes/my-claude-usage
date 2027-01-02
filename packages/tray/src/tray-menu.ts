@@ -1,5 +1,7 @@
-import { Menu, screen, Tray } from "electron";
-import type { MenuItemConstructorOptions, Rectangle } from "electron";
+import path from "node:path";
+
+import { Menu, nativeImage, nativeTheme, screen, Tray } from "electron";
+import type { MenuItemConstructorOptions, NativeImage, Rectangle } from "electron";
 
 import type { Account, LimitView, Settings, UsageCore, UsageView } from "@mcu/core";
 
@@ -17,6 +19,17 @@ const BAR_SEGMENTS = 20;
 const BAR_STEP = 100 / BAR_SEGMENTS;
 const BAR_FILLED = "▰";
 const BAR_EMPTY = "▱";
+
+// The pictures before the options that open something, made from Font Awesome by scripts/make-menu-icons.mjs. Start at
+// login has its check mark there instead
+const MenuIcon = {
+    Notifications: "bell",
+    Settings: "gear",
+    Updates: "arrows-rotate"
+} as const;
+
+type MenuIconValue = (typeof MenuIcon)[keyof typeof MenuIcon];
+
 // What the tray hands off to the app's windows
 export type TrayActions = {
     onLeftClick: (bounds: Rectangle) => void;
@@ -44,6 +57,7 @@ export class TrayMenu {
     private core: UsageCore;
     private webSignIn: WebSignIn;
     private tray: Tray;
+    private iconDir: string;
 
     // A left click opens the usage panel; a right click opens this menu
     private actions: TrayActions;
@@ -54,9 +68,13 @@ export class TrayMenu {
         this.core = core;
         this.webSignIn = webSignIn;
         this.actions = actions;
+        this.iconDir = path.join(path.dirname(iconPath), "menu");
         this.tray = new Tray(iconPath);
         this.tray.on("click", (_event, bounds) => actions.onLeftClick(bounds));
         this.tray.on("right-click", () => this.openMenu());
+
+        // The menu follows Windows' light or dark mode, so its pictures do too
+        nativeTheme.on("updated", () => this.refresh());
     }
 
     // Opens the menu at the icon, kept inside the screen on Windows
@@ -231,17 +249,30 @@ export class TrayMenu {
     private buildCheckItem(): MenuItemConstructorOptions {
         let item: MenuItemConstructorOptions = {
             label: "Check for updates",
+            icon: this.getIcon(MenuIcon.Updates),
             click: () => this.actions.updateCheck.checkNow()
         };
 
         if (this.actions.updateCheck.getIsAsking()) {
-            item = { label: "Checking for updates…", enabled: false };
+            item = { label: "Checking for updates…", icon: this.getIcon(MenuIcon.Updates), enabled: false };
         }
 
         return item;
     }
 
     // ********** Menu **********
+
+    // The same color as the menu's text, in dark and light menus alike; Electron picks the size for the display's
+    // scaling
+    private getIcon(name: MenuIconValue): NativeImage {
+        let theme: string = "light";
+
+        if (nativeTheme.shouldUseDarkColors) {
+            theme = "dark";
+        }
+
+        return nativeImage.createFromPath(path.join(this.iconDir, `${name}-${theme}.png`));
+    }
 
     public refresh(): void {
         let view: UsageView = this.core.getView();
@@ -256,8 +287,16 @@ export class TrayMenu {
                 checked: settings.isStartAtLoginEnabled,
                 click: (item) => this.changeSettings({ isStartAtLoginEnabled: item.checked })
             },
-            { label: "Notifications", click: () => this.actions.onOpenNotifications() },
-            { label: "Settings", click: () => this.actions.onOpenSettings() },
+            {
+                label: "Notifications",
+                icon: this.getIcon(MenuIcon.Notifications),
+                click: () => this.actions.onOpenNotifications()
+            },
+            {
+                label: "Settings",
+                icon: this.getIcon(MenuIcon.Settings),
+                click: () => this.actions.onOpenSettings()
+            },
             this.buildCheckItem(),
             { type: "separator" },
             ...this.buildAccountItems(view, settings),

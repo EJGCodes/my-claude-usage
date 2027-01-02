@@ -11,6 +11,9 @@ contextBridge.exposeInMainWorld("mcu", {
     copyUsage: () => ipcRenderer.invoke("mcu:copy-usage"),
     setFableShown: (isShown: boolean) => ipcRenderer.send("mcu:set-fable", isShown),
     setPinned: (isPinned: boolean) => ipcRenderer.send("mcu:set-pinned", isPinned),
+    startResize: (side: string) => ipcRenderer.send("mcu:resize-start", side),
+    moveResize: () => ipcRenderer.send("mcu:resize-move"),
+    endResize: () => ipcRenderer.send("mcu:resize-end"),
     setHeight: (height: number) => ipcRenderer.send("mcu:set-height", height),
     setTheme: (theme: string) => ipcRenderer.send("mcu:set-theme", theme)
 });
@@ -31,6 +34,7 @@ contextBridge.exposeInMainWorld("mcuNotifications", {
     update: (changes: Record<string, unknown>) => ipcRenderer.invoke("mcu:notifications:update", changes),
     pause: (length: string | null) => ipcRenderer.invoke("mcu:notifications:pause", length),
     openSettings: () => ipcRenderer.invoke("mcu:notifications:open-settings"),
+    ready: (height: number) => ipcRenderer.invoke("mcu:notifications:ready", height),
     onChanged: (listener: (data: unknown) => void) => {
         ipcRenderer.on("mcu:notifications:changed", (_event: unknown, data: unknown) => listener(data));
     }

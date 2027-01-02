@@ -17,7 +17,7 @@ describe("update result", () => {
         let current: UpdateMessage = getUpdateMessage({ outcome: UpdateOutcome.UpToDate, newVersion: null }, "0.1.0");
         let failed: UpdateMessage = getUpdateMessage({ outcome: UpdateOutcome.Failed, newVersion: null }, "0.1.0");
 
-        assert.equal(current.title, "You're up to date");
+        assert.equal(current.title, "You're up to date!");
         assert.equal(current.hasDownload, false);
         assert.equal(failed.title, "Couldn't check for updates");
         assert.equal(failed.hasDownload, false);

@@ -1,7 +1,7 @@
 import path from "node:path";
 
-import { BrowserWindow, ipcMain } from "electron";
-import type { IpcMainInvokeEvent } from "electron";
+import { BrowserWindow, ipcMain, screen } from "electron";
+import type { IpcMainInvokeEvent, Rectangle } from "electron";
 
 import type { LevelSlot, Settings, UsageCore } from "@mcu/core";
 
@@ -13,9 +13,17 @@ import { getThemeBackground, loadThemedPage } from "./window-theme.ts";
 // A small window for quick notification changes, opened from the tray menu: switching notifications and their
 // levels on or off, pace alerts, quiet hours, and pausing. Settings keeps the full set, such as changing the levels
 
-// The page's own size, without the title bar: enough for every control with the pause buttons on one row
-const WIDTH = 420;
-const HEIGHT = 340;
+// The page's own size, without the title bar. The width keeps the pause buttons on one row. The height is only a start,
+// before the window opens as tall as its content (see open); it's taller than that, since a scrollbar would narrow the
+// page while it measures itself
+const WIDTH = 480;
+const START_HEIGHT = 720;
+
+// Room for the title bar and a little space around it, when a small screen can't fit it all
+const SCREEN_MARGIN = 80;
+
+// Shown after this long even if the page never reports its height
+const OPEN_WAIT = 1000;
 
 // The only settings this window may change
 const ALLOWED_KEYS: string[] = ["isTrayToastEnabled", "toastSlots", "isPaceAlertEnabled", "quietHoursStart",
@@ -48,6 +56,11 @@ export class NotificationsWindow {
         ipcMain.handle("mcu:notifications:open-settings", (event) => {
             if (this.getIsFromThisWindow(event)) {
                 onOpenSettings();
+            }
+        });
+        ipcMain.handle("mcu:notifications:ready", (event, height: unknown) => {
+            if (this.getIsFromThisWindow(event) && typeof height === "number" && height > 0) {
+                this.open(this.window!, Math.ceil(height));
             }
         });
     }
@@ -131,16 +144,41 @@ export class NotificationsWindow {
 
     // ********** Window **********
 
+    // Tall enough to show every option without scrolling, and in the middle of the screen
+    private open(window: BrowserWindow, height: number): void {
+        if (!window.isDestroyed() && !window.isVisible()) {
+            let area: Rectangle = screen.getDisplayMatching(window.getBounds()).workArea;
+
+            window.setContentSize(WIDTH, Math.min(height, area.height - SCREEN_MARGIN));
+            window.center();
+            window.show();
+        }
+        else if (!window.isDestroyed()) {
+            this.growTo(window, height);
+        }
+    }
+
+    // Resuming brings back the pause buttons, which take more room than the one they replace
+    private growTo(window: BrowserWindow, height: number): void {
+        let content: Rectangle = window.getContentBounds();
+        let area: Rectangle = screen.getDisplayMatching(window.getBounds()).workArea;
+        let needed: number = Math.min(height, area.height - SCREEN_MARGIN);
+
+        if (content.height < needed) {
+            window.setContentSize(content.width, needed);
+        }
+    }
+
     public show(): void {
         if (this.window == null || this.window.isDestroyed()) {
             this.window = new BrowserWindow({
                 width: WIDTH,
-                height: HEIGHT,
+                height: START_HEIGHT,
                 useContentSize: true,
                 minWidth: 340,
                 minHeight: 300,
                 show: false,
-                title: "My Claude Usage - Notifications",
+                title: "My Claude Usage - Notification Settings",
                 icon: getAppIconPath(),
                 autoHideMenuBar: true,
                 backgroundColor: getThemeBackground(this.core.getSettings().theme),
@@ -155,8 +193,15 @@ export class NotificationsWindow {
             applyTaskbarIcon(this.window);
             this.window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
             this.window.webContents.on("will-navigate", (event) => event.preventDefault());
-            this.window.once("ready-to-show", () => this.window?.show());
             loadThemedPage(this.window, this.pagePath, this.core.getSettings().theme);
+
+            let window: BrowserWindow = this.window;
+
+            setTimeout(() => {
+                if (!window.isDestroyed() && !window.isVisible()) {
+                    this.open(window, START_HEIGHT);
+                }
+            }, OPEN_WAIT);
         }
         else {
             this.window.show();

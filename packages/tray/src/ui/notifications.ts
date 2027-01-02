@@ -22,6 +22,7 @@ type Bridge = {
     update: (changes: Record<string, unknown>) => Promise<NotificationsData | null>;
     pause: (length: string | null) => Promise<NotificationsData | null>;
     openSettings: () => Promise<void>;
+    ready: (height: number) => Promise<void>;
     onChanged: (listener: (data: NotificationsData) => void) => void;
 };
 
@@ -178,6 +179,9 @@ async function start(): Promise<void> {
     if (data != null) {
         fill(data);
     }
+
+    // Filled in, so this is its full height: the window opens to fit it, and grows when there's more to show
+    new ResizeObserver(() => bridge.ready(document.body.getBoundingClientRect().height)).observe(document.body);
 }
 
 start();

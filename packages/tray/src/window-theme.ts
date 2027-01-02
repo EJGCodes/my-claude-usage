@@ -18,5 +18,7 @@ export function getThemeBackground(theme: string): string {
 export function loadThemedPage(window: BrowserWindow, pagePath: string, theme: string): void {
     let options: LoadFileOptions = { query: { theme: theme } };
 
+    // A zoom left over from the usage panel, which used to share this session, would stick to the other pages
+    window.webContents.on("dom-ready", () => window.webContents.setZoomFactor(1));
     window.loadFile(pagePath, options);
 }

@@ -3,7 +3,7 @@ import path from "node:path";
 import { BrowserWindow, ipcMain, screen, systemPreferences } from "electron";
 import type { Rectangle } from "electron";
 
-import { formatResetPhrase, MAX_PANEL_WIDTH, MIN_PANEL_WIDTH } from "@mcu/core";
+import { formatResetPhrase } from "@mcu/core";
 import type {
     ChatUsage,
     LimitReading,
@@ -16,6 +16,9 @@ import type {
 } from "@mcu/core";
 
 import { applySettingChanges } from "./app-settings.ts";
+import { easeBetween, getIsNearCorner } from "./panel-corner.ts";
+import { getIsResizeSide, getResizedBounds, getResizedWidth } from "./panel-resize.ts";
+import type { PanelResize } from "./panel-resize.ts";
 import { getHasFableLimit } from "./limit-choice.ts";
 import { describeLoginHelp } from "./login-help.ts";
 import { getThemeBackground, loadThemedPage } from "./window-theme.ts";
@@ -24,8 +27,9 @@ import { getThemeBackground, loadThemedPage } from "./window-theme.ts";
 
 const START_HEIGHT = 260;
 
-// A pinned panel let go this close to a corner, on both sides, snaps into it; anywhere else it stays put
-const SNAP_DISTANCE = 48;
+// The page is laid out at this width and scales itself to the window's (usage.ts), so resizing scales the whole panel
+// and its content together, keeping its shape
+const LAYOUT_WIDTH = 340;
 
 // Opening and closing fade at the same speed, per the motion rules; with reduced motion they're instant
 const FADE_DURATION = 180;
@@ -52,6 +56,7 @@ export type PanelData = {
     // The screen edges the panel touches, such as ["bottom"], which lose their border; snapped, it has none at all
     edges: string[];
     isSnapped: boolean;
+    isSizeLocked: boolean;
     lastCheck: string | null;
     isStale: boolean;
     loginHelp: string | null;
@@ -114,8 +119,11 @@ export class UsageWindow {
     private isAtRightCorner: boolean = false;
     private snapTimer: NodeJS.Timeout | null = null;
 
-    // True while the user drags a side; heights then follow the content at once instead of easing
-    private isUserResizing: boolean = false;
+    // An edge or corner being dragged, from the page's own resize edges; null otherwise
+    private resize: PanelResize | null = null;
+
+    // The page's height in its own pixels, before scaling, as it last reported it
+    private contentHeight: number = START_HEIGHT;
 
     // onCopyUsage copies; the panel says "Copied!" itself
     public constructor(core: UsageCore, appDir: string, onOpenSettings: () => void, onCopyUsage: () => boolean) {
@@ -154,6 +162,14 @@ export class UsageWindow {
                 this.setPinned(isPinned);
             }
         });
+        ipcMain.on("mcu:resize-start", (event, side: unknown) => {
+            if (this.window != null && !this.window.isDestroyed() && event.sender == this.window.webContents
+                && getIsResizeSide(side) && !this.core.getSettings().isPanelSizeLocked) {
+                this.startResize(this.window, side);
+            }
+        });
+        ipcMain.on("mcu:resize-move", () => this.followResize());
+        ipcMain.on("mcu:resize-end", () => this.endResize());
     }
 
     // ********** Pinning **********
@@ -165,7 +181,7 @@ export class UsageWindow {
 
         applySettingChanges(this.core, { isPanelPinned: isPinned });
 
-        if (isPinned && isOpen && this.getIsNearCorner(window!)) {
+        if (isPinned && isOpen && this.getIsByCorner(window!)) {
             this.snapToCorner(window!);
         }
         else {
@@ -176,16 +192,10 @@ export class UsageWindow {
         }
     }
 
-    // Whether the panel is within SNAP_DISTANCE of a corner of its screen's work area, on both sides
-    private getIsNearCorner(window: BrowserWindow): boolean {
+    private getIsByCorner(window: BrowserWindow): boolean {
         let bounds: Rectangle = window.getBounds();
-        let area: Rectangle = screen.getDisplayMatching(bounds).workArea;
-        let sideGap: number = Math.min(Math.abs(bounds.x - area.x),
-                                       Math.abs((area.x + area.width) - (bounds.x + bounds.width)));
-        let endGap: number = Math.min(Math.abs(bounds.y - area.y),
-                                      Math.abs((area.y + area.height) - (bounds.y + bounds.height)));
 
-        return sideGap <= SNAP_DISTANCE && endGap <= SNAP_DISTANCE;
+        return getIsNearCorner(bounds, screen.getDisplayMatching(bounds).workArea);
     }
 
     // Where the user put it, kept, out of any corner
@@ -278,33 +288,133 @@ export class UsageWindow {
         applySettingChanges(this.core, { panelPosition: target });
         this.sendData();
 
+        // Aimed at the corner for the panel's size right now, since it may shrink as it moves
+        this.glideTo(window, () => {
+            let bounds: Rectangle = window.getBounds();
+
+            return this.getCornerPosition(window, bounds.width, bounds.height);
+        });
+    }
+
+    private stopGlide(): void {
         if (this.snapTimer != null) {
             clearInterval(this.snapTimer);
             this.snapTimer = null;
         }
+    }
+
+    // Eases the panel to a spot at the fade's speed, or moves it at once with reduced motion. Once there, the sides
+    // now on a screen edge drop their outline
+    private glideTo(window: BrowserWindow, getTarget: () => PanelPosition): void {
+        let start: Rectangle = window.getBounds();
+        let startedAt: number = Date.now();
+
+        this.stopGlide();
 
         if (systemPreferences.getAnimationSettings().prefersReducedMotion) {
+            let target: PanelPosition = getTarget();
+
             window.setPosition(target.x, target.y);
+            this.sendData();
         }
         else {
             this.snapTimer = setInterval(() => {
                 let progress: number = Math.min((Date.now() - startedAt) / FADE_DURATION, 1);
-                let eased: number = 1 - Math.pow(1 - progress, 3);
 
-                // Aimed at the corner for the panel's size right now, since it may shrink as it moves
                 if (!window.isDestroyed()) {
-                    let bounds: Rectangle = window.getBounds();
-                    let corner: PanelPosition = this.getCornerPosition(window, bounds.width, bounds.height);
+                    let target: PanelPosition = getTarget();
 
-                    window.setPosition(Math.round(start.x + ((corner.x - start.x) * eased)),
-                                       Math.round(start.y + ((corner.y - start.y) * eased)));
+                    window.setPosition(easeBetween(start.x, target.x, progress),
+                                       easeBetween(start.y, target.y, progress));
                 }
 
-                if (progress >= 1 && this.snapTimer != null) {
-                    clearInterval(this.snapTimer);
-                    this.snapTimer = null;
+                if (progress >= 1) {
+                    this.stopGlide();
+                    this.sendData();
                 }
             }, FADE_STEP);
+        }
+    }
+
+    // ********** Resizing **********
+
+    // The panel has its own resize edges: Windows' sit mostly outside the window, so in a corner they're off screen
+    private startResize(window: BrowserWindow, side: string): void {
+        this.stopGlide();
+        this.stopEasing();
+        this.resize = this.describeResize(window, side);
+    }
+
+    // With no side, only what stays put matters: the corner it's in, or the taskbar under it
+    private describeResize(window: BrowserWindow, side: string): PanelResize {
+        let bounds: Rectangle = window.getBounds();
+        let settings: Settings = this.core.getSettings();
+
+        return {
+            side: side,
+            startBounds: bounds,
+            startCursor: screen.getCursorScreenPoint(),
+            workArea: screen.getDisplayMatching(bounds).workArea,
+            minWidth: settings.panelMinWidth,
+            maxWidth: settings.panelMaxWidth,
+            isRightKept: this.isSnapped && this.isAtRightCorner,
+            isBottomKept: this.userPosition == null || (this.isSnapped && this.isAtBottomCorner)
+        };
+    }
+
+    // A size chosen in Settings applies to the panel right away, kept whole on its screen
+    private applySavedSize(window: BrowserWindow): void {
+        let area: Rectangle = screen.getDisplayMatching(window.getBounds()).workArea;
+        let tallest: number = Math.floor((area.height / this.contentHeight) * LAYOUT_WIDTH);
+        let width: number = Math.min(this.core.getSettings().panelWidth, tallest);
+
+        if (this.resize == null && !this.isUserMoving && window.getBounds().width != width) {
+            let height: number = Math.ceil(this.contentHeight * (width / LAYOUT_WIDTH));
+            let kept: Rectangle = this.keepOnScreen(getResizedBounds(this.describeResize(window, ""), width, height));
+
+            this.stopGlide();
+            this.stopEasing();
+            window.setBounds(kept);
+
+            if (this.userPosition != null) {
+                this.userPosition = { x: kept.x, y: kept.y };
+            }
+        }
+    }
+
+    private followResize(): void {
+        if (this.resize != null) {
+            this.applyResize(getResizedWidth(this.resize, screen.getCursorScreenPoint()));
+        }
+    }
+
+    // The height is the page's at this width's scale, so the content always fills the panel exactly
+    private applyResize(width: number): void {
+        if (this.resize != null && this.window != null && !this.window.isDestroyed()) {
+            let height: number = Math.ceil(this.contentHeight * (width / LAYOUT_WIDTH));
+
+            this.window.setBounds(getResizedBounds(this.resize, width, height));
+        }
+    }
+
+    // Keeps the new size; a snapped panel is still in its corner, and one over the tray icon still opens there
+    private endResize(): void {
+        if (this.resize != null && this.window != null && !this.window.isDestroyed()) {
+            let bounds: Rectangle = this.window.getBounds();
+
+            this.resize = null;
+            applySettingChanges(this.core, { panelWidth: bounds.width });
+
+            // Resized up close to a corner, a pinned panel snaps into it just as when it's let go there
+            if (this.core.getSettings().isPanelPinned && !this.isSnapped && this.getIsByCorner(this.window)) {
+                this.snapToCorner(this.window);
+            }
+            else if (this.isSnapped || this.userPosition != null) {
+                this.userPosition = { x: bounds.x, y: bounds.y };
+                applySettingChanges(this.core, { panelPosition: this.userPosition });
+            }
+
+            this.sendData();
         }
     }
 
@@ -344,6 +454,7 @@ export class UsageWindow {
             isPinned: settings.isPanelPinned,
             edges: this.getTouchedEdges(),
             isSnapped: settings.isPanelPinned && this.isSnapped,
+            isSizeLocked: settings.isPanelSizeLocked,
             lastCheck: lastCheck,
             isStale: view.isStale,
             loginHelp: describeLoginHelp(view.staleReason, this.core.getLoginRenewalStatus()),
@@ -354,6 +465,7 @@ export class UsageWindow {
     public sendData(): void {
         if (this.window != null && !this.window.isDestroyed()) {
             this.applyLayer(this.window);
+            this.applySavedSize(this.window);
             this.window.setBackgroundColor(getThemeBackground(this.core.getSettings().theme));
             this.window.webContents.send("mcu:panel", this.buildData());
         }
@@ -372,13 +484,14 @@ export class UsageWindow {
         let window: BrowserWindow = new BrowserWindow({
             width: this.core.getSettings().panelWidth,
             height: START_HEIGHT,
-            minWidth: MIN_PANEL_WIDTH,
-            maxWidth: MAX_PANEL_WIDTH,
             show: false,
             frame: false,
-            // Square, so a panel snapped into a corner leaves no gaps where Windows 11 would round it
+            // No frame from Windows at all: it draws its own line just outside the panel's outline, and its shadow
+            // and resize borders reach past the screen's edges. The page has its own resize edges instead
+            thickFrame: false,
             roundedCorners: false,
-            resizable: true,
+            hasShadow: false,
+            resizable: false,
             movable: true,
             minimizable: false,
             maximizable: false,
@@ -402,39 +515,28 @@ export class UsageWindow {
             }
         });
 
-        // will-move comes only from the user dragging, not from the app placing the panel
+        // will-move comes only from the user dragging, not from the app placing the panel. Nothing else may move the
+        // panel meanwhile, or it would jump out of the user's hand
         window.on("will-move", () => {
             this.isUserMoving = true;
+            this.stopGlide();
+            this.stopEasing();
         });
         window.on("moved", () => {
             if (this.isUserMoving) {
-                let position: number[] = window.getPosition();
+                let kept: Rectangle = this.keepOnScreen(window.getBounds());
 
                 this.isUserMoving = false;
 
-                // A pinned panel let go near a corner glides into it; anywhere else, it stays where it was put
-                if (this.core.getSettings().isPanelPinned && this.getIsNearCorner(window)) {
+                // A pinned panel let go near a corner glides into it; anywhere else it stays where it was put, gliding
+                // back whole onto the screen holding most of it if it was left partly past an edge
+                if (this.core.getSettings().isPanelPinned && this.getIsByCorner(window)) {
                     this.snapToCorner(window);
                 }
                 else {
-                    this.placeFreely({ x: position[0]!, y: position[1]! });
+                    this.placeFreely({ x: kept.x, y: kept.y });
+                    this.glideTo(window, () => kept);
                 }
-            }
-        });
-        // Only the width is the user's to drag; the height follows the content (see applyHeight). The width is kept,
-        // and a pinned panel goes back to its corner
-        window.on("will-resize", () => {
-            this.isUserResizing = true;
-        });
-        window.on("resized", () => {
-            this.isUserResizing = false;
-            applySettingChanges(this.core, { panelWidth: window.getBounds().width });
-
-            if (this.core.getSettings().isPanelPinned && this.isSnapped) {
-                this.snapToCorner(window);
-            }
-            else {
-                this.sendData();
             }
         });
         window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -472,6 +574,14 @@ export class UsageWindow {
     }
 
     private resizeTimer: NodeJS.Timeout | null = null;
+
+    private stopEasing(): void {
+        if (this.resizeTimer != null) {
+            clearInterval(this.resizeTimer);
+            this.resizeTimer = null;
+        }
+    }
+
     private sizeWaitTimer: NodeJS.Timeout | null = null;
 
     // True from a click that opens the panel until its fade-in ends; heights then apply at once, never eased, so the
@@ -489,10 +599,6 @@ export class UsageWindow {
             top = bounds.y;
         }
 
-        // The height is locked to the content, so dragging the top or bottom edge does nothing
-        window.setMinimumSize(MIN_PANEL_WIDTH, height);
-        window.setMaximumSize(MAX_PANEL_WIDTH, height);
-
         // A panel snapped into a corner stays flush with it at its new height, unless it's still gliding there
         if (this.core.getSettings().isPanelPinned && this.isSnapped && this.snapTimer == null) {
             let corner: PanelPosition = this.getCornerPosition(window, bounds.width, height);
@@ -500,27 +606,46 @@ export class UsageWindow {
             window.setBounds({ x: corner.x, y: corner.y, width: bounds.width, height: height });
         }
         else {
-            window.setBounds({ x: bounds.x, y: top, width: bounds.width, height: height });
+            window.setBounds(this.keepOnScreen({ x: bounds.x, y: top, width: bounds.width, height: height }));
         }
     }
 
     // While the panel is open, a change in height (such as Fable shown or hidden) eases in at the fade's speed;
     // opening, and reduced motion, set it at once
+    private getScale(window: BrowserWindow): number {
+        return window.getBounds().width / LAYOUT_WIDTH;
+    }
+
+    // A rectangle moved as little as needed to lie wholly inside the work area of the screen holding most of it
+    private keepOnScreen(bounds: Rectangle): Rectangle {
+        let area: Rectangle = screen.getDisplayMatching(bounds).workArea;
+        let x: number = Math.min(Math.max(bounds.x, area.x), area.x + area.width - bounds.width);
+        let y: number = Math.min(Math.max(bounds.y, area.y), area.y + area.height - bounds.height);
+
+        return { x: x, y: y, width: bounds.width, height: bounds.height };
+    }
+
+    // The page reports its height in its own pixels; the window is that times the scale
     private setHeight(height: unknown): void {
         if (this.window != null && typeof height === "number" && height > 0 && height < 2000) {
             let window: BrowserWindow = this.window;
             let from: number = window.getBounds().height;
-            let to: number = Math.ceil(height);
+            let to: number = Math.ceil(height * this.getScale(window));
             let start: number = Date.now();
-            let isEased: boolean = window.isVisible() && !this.isClosing && !this.isOpening && !this.isUserResizing
+            let isEased: boolean = window.isVisible() && !this.isClosing && !this.isOpening && this.resize == null
                 && !systemPreferences.getAnimationSettings().prefersReducedMotion;
 
-            if (this.resizeTimer != null) {
-                clearInterval(this.resizeTimer);
-                this.resizeTimer = null;
-            }
+            this.contentHeight = height;
+            this.stopEasing();
 
-            if (isEased && from != to) {
+            // While the panel is being dragged, its height waits until it's let go
+            if (this.resize != null) {
+                this.applyResize(window.getBounds().width);
+            }
+            else if (this.isUserMoving) {
+                this.stopEasing();
+            }
+            else if (isEased && from != to) {
                 this.resizeTimer = setInterval(() => {
                     let progress: number = Math.min((Date.now() - start) / FADE_DURATION, 1);
                     let eased: number = 1 - Math.pow(1 - progress, 3);

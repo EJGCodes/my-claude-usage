@@ -67,6 +67,11 @@ export type Settings = {
     panelPosition: PanelPosition | null;
     // The usage panel's width, set by dragging its sides; its height always follows what it shows
     panelWidth: number;
+    // How small and large the panel can get, the widths the user saved as presets, and whether its edges resize it
+    panelMinWidth: number;
+    panelMaxWidth: number;
+    panelPresets: number[];
+    isPanelSizeLocked: boolean;
     isLoginRenewalEnabled: boolean;
     dataSource: string;
 };
@@ -78,8 +83,9 @@ const MAX_LEAD = 7 * 24 * 60 * 60 * 1000;
 const MAX_SHORTCUT = 60;
 
 // How narrow and wide the usage panel can be dragged, in pixels
-export const MIN_PANEL_WIDTH = 280;
-export const MAX_PANEL_WIDTH = 640;
+export const MIN_PANEL_WIDTH = 272;
+export const MAX_PANEL_WIDTH = 680;
+const MAX_PANEL_PRESETS = 6;
 
 export const DataSource = {
     ClaudeCodeFirst: "claudeCodeFirst",
@@ -137,6 +143,10 @@ export const DEFAULT_SETTINGS: Settings = {
     isPanelOnTop: true,
     panelPosition: null,
     panelWidth: 340,
+    panelMinWidth: MIN_PANEL_WIDTH,
+    panelMaxWidth: MAX_PANEL_WIDTH,
+    panelPresets: [],
+    isPanelSizeLocked: false,
     isLoginRenewalEnabled: true,
     dataSource: DataSource.ClaudeCodeFirst
 };
@@ -213,6 +223,11 @@ function getIsValidPosition(value: unknown): boolean {
         && Number.isFinite(position.x) && Number.isFinite(position.y));
 }
 
+// From 80% to 200% of the panel's normal width
+function getIsValidPanelWidth(value: unknown): boolean {
+    return typeof value === "number" && value >= MIN_PANEL_WIDTH && value <= MAX_PANEL_WIDTH;
+}
+
 function getIsValidValue(key: string, value: unknown, defaultValue: unknown): boolean {
     let isSameType: boolean = value !== undefined
         && (typeof value === typeof defaultValue || defaultValue === null || value === null)
@@ -229,8 +244,12 @@ function getIsValidValue(key: string, value: unknown, defaultValue: unknown): bo
     else if (isSameType && key.startsWith("paceLead")) {
         isValid = getIsValidLead(value as number);
     }
-    else if (key == "panelWidth") {
-        isValid = typeof value === "number" && value >= MIN_PANEL_WIDTH && value <= MAX_PANEL_WIDTH;
+    else if (key == "panelWidth" || key == "panelMinWidth" || key == "panelMaxWidth") {
+        isValid = getIsValidPanelWidth(value);
+    }
+    else if (key == "panelPresets") {
+        isValid = isSameType && (value as unknown[]).length <= MAX_PANEL_PRESETS
+            && (value as unknown[]).every((width) => getIsValidPanelWidth(width));
     }
     else if (key == "panelPosition") {
         isValid = getIsValidPosition(value);

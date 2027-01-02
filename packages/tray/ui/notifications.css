@@ -1,5 +1,13 @@
 /* The Notifications window: the settings window's look, with fewer controls */
 
+/* The main switch sits right after its label, like the usage panel's Fable switch */
+.main-switch {
+    align-self: flex-start;
+    gap: var(--space-3);
+
+    padding: var(--space-1) 0;
+}
+
 /* The levels sit side by side as checkboxes, indented under their label */
 .level-group {
     margin: 0;

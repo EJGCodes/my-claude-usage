@@ -4,7 +4,7 @@
         <meta charset="utf-8" />
         <meta http-equiv="Content-Security-Policy"
               content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'" />
-        <title>My Claude Usage - Notifications</title>
+        <title>My Claude Usage - Notification Settings</title>
         <script src="theme-start.js"></script>
         <link rel="stylesheet" href="base.css" />
         <link rel="stylesheet" href="settings.css" />
@@ -12,16 +12,16 @@
     </head>
     <body>
         <header class="settings-header">
-            <h1 class="settings-title">Notifications</h1>
+            <h1 class="settings-title">Notification Settings</h1>
         </header>
 
         <main class="settings-main">
             <section class="settings-section" aria-labelledby="alertsHeading">
                 <h2 id="alertsHeading" class="subsection-title">Alerts</h2>
                 <div class="option">
-                    <label class="check-row">
-                        <input id="toastsEnabled" type="checkbox" />
+                    <label class="switch-row main-switch">
                         <span class="row-label">Desktop notifications</span>
+                        <input id="toastsEnabled" class="switch" type="checkbox" role="switch" />
                     </label>
                 </div>
                 <fieldset id="levelGroup" class="option level-group">

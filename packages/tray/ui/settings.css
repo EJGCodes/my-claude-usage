@@ -245,8 +245,40 @@ legend.group-label {
     cursor: not-allowed;
 }
 
-.option .field-error {
+.option:not(.option-plain) .field-error {
     padding-left: 1.75rem;
+}
+
+/* The usage panel's sizes: ready-made ones, then the user's own, each with a button to remove it */
+.size-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+
+    margin: 0;
+    padding: var(--space-1) 0;
+
+    list-style: none;
+}
+
+.size-button {
+    margin: 0;
+}
+
+.size-button[aria-pressed="true"] {
+    border-color: var(--fill);
+
+    font-weight: 600;
+}
+
+.text-button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.saved-size {
+    display: flex;
+    align-items: center;
 }
 
 /* The Copy usage shortcut: the field that records keys, and its Turn off button */

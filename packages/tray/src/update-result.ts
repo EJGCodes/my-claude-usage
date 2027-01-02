@@ -21,7 +21,7 @@ export type UpdateMessage = {
 
 export function getUpdateMessage(result: UpdateResult, currentVersion: string): UpdateMessage {
     let message: UpdateMessage = {
-        title: "You're up to date",
+        title: "You're up to date!",
         details: `You have version ${currentVersion}, and nothing newer has been released.`,
         hasDownload: false
     };

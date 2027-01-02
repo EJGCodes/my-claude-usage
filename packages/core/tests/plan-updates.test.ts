@@ -176,5 +176,10 @@ describe("pinned panel settings", () => {
         assert.equal(mergeSettings({}).isPanelOnTop, true);
         assert.equal(mergeSettings({ panelWidth: 420 }).panelWidth, 420);
         assert.equal(mergeSettings({ panelWidth: 2000 }).panelWidth, 340);
+        assert.deepEqual(mergeSettings({ panelPresets: [300, 440] }).panelPresets, [300, 440]);
+        assert.deepEqual(mergeSettings({ panelPresets: [300, 9000] }).panelPresets, []);
+        assert.deepEqual(mergeSettings({ panelPresets: "300" }).panelPresets, []);
+        assert.equal(mergeSettings({ panelMaxWidth: 500 }).panelMaxWidth, 500);
+        assert.equal(mergeSettings({}).isPanelSizeLocked, false);
     });
 });

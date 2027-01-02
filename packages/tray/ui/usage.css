@@ -1,12 +1,121 @@
 /* ********** Panel ********** */
 
-/* The whole panel is the handle for dragging it around; buttons and the switch still click */
 body {
-    padding: var(--space-4);
-    border: 1px solid var(--border);
+    min-height: 100vh;
 
     user-select: none;
+}
+
+/* The window fits the content, give or take a pixel's rounding; without this a stray pixel brings in a scrollbar */
+/* Always laid out at this width, LAYOUT_WIDTH in usage.ts and usage-window.ts, then scaled to the window's. Nothing
+   inside moves as the panel is resized, so the icons and text stay put */
+.panel {
+    width: 21.25rem;
+    padding: var(--space-4);
+
+    /* The whole panel is the handle for dragging it around; buttons and the switch still click. Not on the body, since
+       the outline below would take it on and cover the buttons with it */
     -webkit-app-region: drag;
+}
+
+html {
+    overflow: hidden;
+
+    background: var(--background);
+}
+
+/* The outline is drawn on the window's own edge rather than the content's, so the two are never a pixel apart */
+body::after {
+    position: fixed;
+    inset: 0;
+
+    border: 1px solid var(--border);
+
+    content: "";
+    pointer-events: none;
+}
+
+/* Edges and corners to resize the panel by, just inside it so they're always on screen */
+.resize-edge {
+    position: fixed;
+    z-index: 1;
+
+    touch-action: none;
+    -webkit-app-region: no-drag;
+}
+
+[data-resize="top"],
+[data-resize="bottom"] {
+    right: 0;
+    left: 0;
+
+    height: 0.375rem;
+
+    cursor: ns-resize;
+}
+
+[data-resize="left"],
+[data-resize="right"] {
+    top: 0;
+    bottom: 0;
+
+    width: 0.375rem;
+
+    cursor: ew-resize;
+}
+
+[data-resize|="top"] {
+    top: 0;
+}
+
+[data-resize|="bottom"] {
+    bottom: 0;
+}
+
+[data-resize$="left"] {
+    left: 0;
+}
+
+[data-resize$="right"] {
+    right: 0;
+}
+
+[data-resize*="-"] {
+    width: 0.875rem;
+    height: 0.875rem;
+}
+
+[data-resize="top-left"],
+[data-resize="bottom-right"] {
+    cursor: nwse-resize;
+}
+
+[data-resize="top-right"],
+[data-resize="bottom-left"] {
+    cursor: nesw-resize;
+}
+
+/* Locked in Settings, the size stays as it is */
+.is-locked .resize-edge {
+    display: none;
+}
+
+/* While it's held, an edge covers the whole panel, so the drag goes on when the pointer slips inside, such as past the
+   smallest size, and the cursor keeps its shape */
+.resize-edge.is-held {
+    inset: 0;
+    z-index: 2;
+
+    width: auto;
+    height: auto;
+}
+
+/* In a corner, the sides against the screen's edges stay put, so they don't resize */
+.is-snapped.edge-top [data-resize*="top"],
+.is-snapped.edge-bottom [data-resize*="bottom"],
+.is-snapped.edge-left [data-resize*="left"],
+.is-snapped.edge-right [data-resize*="right"] {
+    display: none;
 }
 
 button,
@@ -94,12 +203,32 @@ label {
     transition: transform 300ms ease-out;
 }
 
+/* The lines under a bar look different so they're easy to tell apart: the details in bold, which apps used it muted,
+   and the pace in a warm color that reads as a look ahead */
 .limit-details {
     font-variant-numeric: tabular-nums;
+    font-weight: 600;
 }
 
 .limit-note {
+    margin-top: var(--space-2);
+}
+
+/* The pace line is a little smaller, closer to the line above, and softer, so it reads as a side note */
+.limit-pace {
     margin-top: var(--space-1);
+
+    font-size: 0.8125rem;
+
+    opacity: 0.8;
+}
+
+.theme-light .limit-pace {
+    color: var(--orange-700);
+}
+
+.theme-dark .limit-pace {
+    color: var(--orange-300);
 }
 
 /* Says how to get fresh numbers when the login is the problem */
@@ -169,57 +298,8 @@ label {
     min-width: 9rem;
 }
 
-/* The Fable switch: the same setting as "Fable in lines" in the tray menu and Settings */
-.switch-row {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-
-    cursor: pointer;
-}
-
-.switch {
-    position: relative;
-
-    width: 2.25rem;
-    height: 1.25rem;
-    margin: 0;
-
-    background: var(--track);
-    border-radius: 999px;
-    cursor: pointer;
-    appearance: none;
-
-    transition: background-color 150ms ease-out;
-}
-
-.switch::before {
-    position: absolute;
-    top: 0.125rem;
-    left: 0.125rem;
-
-    width: 1rem;
-    height: 1rem;
-
-    background: #ffffff;
-    border-radius: 50%;
-    content: "";
-
-    transition: transform 150ms ease-out;
-}
-
-.switch:checked {
-    background: var(--fill);
-}
-
-.switch:checked::before {
-    transform: translateX(1rem);
-}
-
-.switch:focus-visible {
-    outline: 2px solid var(--focus);
-    outline-offset: 2px;
-}
+/* The Fable switch is the shared .switch in base.css: the same setting as "Fable in lines" in the tray menu and
+   Settings */
 
 /* ********** Pinned ********** */
 
@@ -232,23 +312,23 @@ label {
     display: none;
 }
 
-.edge-top {
+.edge-top::after {
     border-top-width: 0;
 }
 
-.edge-bottom {
+.edge-bottom::after {
     border-bottom-width: 0;
 }
 
-.edge-left {
+.edge-left::after {
     border-left-width: 0;
 }
 
-.edge-right {
+.edge-right::after {
     border-right-width: 0;
 }
 
-.is-snapped {
+.is-snapped::after {
     border-width: 0;
 }
 
@@ -277,9 +357,7 @@ label {
 @media (prefers-reduced-motion: reduce) {
     .limit-item,
     .limit-fill,
-    .text-button,
-    .switch,
-    .switch::before {
+    .text-button {
         transition: none;
     }
 }
