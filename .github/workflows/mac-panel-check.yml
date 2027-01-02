@@ -1,12 +1,14 @@
-# Compares ways of resizing the usage panel on a real Mac. Starts by itself when its script changes, or by hand from
-# the Actions page. It builds nothing to install, so it takes a few minutes at most
-name: Mac Resize Test
+# Checks the usage panel on a real Mac without packaging the app, so it's quicker than Mac Build. Starts by itself when
+# the tray app's code changes, or by hand from the Actions page
+name: Mac Panel Check
 
 on:
     workflow_dispatch:
     push:
         paths:
-            - packages/tray/scripts/try-mac-resize.mjs
+            - packages/tray/scripts/check-panel.mjs
+            - packages/tray/src/**
+            - packages/tray/ui/**
 
 permissions:
     contents: read
@@ -36,16 +38,22 @@ jobs:
             - name: Install packages
               run: pnpm install --frozen-lockfile
 
-            - name: Try each way
+            - name: Compile
+              run: pnpm run build
+
+            # The script ends by stopping itself, so the count of failures comes from a file
+            - name: Check the usage panel
               working-directory: packages/tray
-              timeout-minutes: 5
-              run: pnpm exec electron scripts/try-mac-resize.mjs "$RUNNER_TEMP/resize-test"
+              timeout-minutes: 3
+              run: |
+                  pnpm exec electron scripts/check-panel.mjs "$RUNNER_TEMP/panel-check" || true
+                  test "$(cat "$RUNNER_TEMP/panel-check/result.txt")" = "0"
 
             - name: Save the pictures
               if: always()
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
-                  name: resize-test-pictures
-                  path: ${{ runner.temp }}/resize-test/*.png
+                  name: panel-check-pictures
+                  path: ${{ runner.temp }}/panel-check/*.png
                   if-no-files-found: ignore
                   retention-days: 14

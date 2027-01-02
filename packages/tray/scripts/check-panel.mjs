@@ -121,8 +121,19 @@ function getPanel(window) {
              height: bounds.height - (room * 2) };
 }
 
-// The pointer's place on the screen is made up, so the check never touches the real mouse
+// The pointer's place on the screen is made up, so most of the check never touches the real mouse. Null while it does
+// use the real one, since the app reads the pointer's place to follow it
 let cursor = { x: 0, y: 0 };
+
+function getCursor() {
+    let point = getRealCursor();
+
+    if (cursor != null) {
+        point = { x: Math.round(cursor.x), y: Math.round(cursor.y) };
+    }
+
+    return point;
+}
 
 async function drag(window, x, y, moveX, moveY, onStep) {
     let bounds = window.getBounds();
@@ -374,6 +385,7 @@ async function checkMacResize(window, side, outside, change) {
         moveX = -change;
     }
 
+    cursor = null;
     back.showInactive();
     core.updateSettings({ theme: "light" });
     await wait(700);
@@ -430,6 +442,7 @@ async function checkMacResize(window, side, outside, change) {
                + `${start.width + change}; ${seen.length} pictures, ${backward} backward, other edges moved up to `
                + `${drift.toFixed(1)}; ${fit.details}`, isPointerMoved);
     back.destroy();
+    cursor = pointer;
     core.updateSettings({ theme: "dark" });
     await wait(500);
 }
@@ -530,7 +543,7 @@ async function check() {
 
     settings = mergeSettings({ ...settings, panelPosition: { x: x, y: area.y + 10 } });
     getRealCursor = screen.getCursorScreenPoint.bind(screen);
-    screen.getCursorScreenPoint = () => ({ x: Math.round(cursor.x), y: Math.round(cursor.y) });
+    screen.getCursorScreenPoint = getCursor;
 
     // The installed app has no Dock icon; the plain Electron used here needs telling
     if (IS_MAC) {
