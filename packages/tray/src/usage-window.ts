@@ -67,6 +67,13 @@ const FADE_STEP = 15;
 // does
 const SIZE_WAIT = 500;
 
+// The same for a panel opening for the first time, whose page has to load first; any sooner and it's a blank box
+const FIRST_SIZE_WAIT = 5000;
+
+// How often a Mac's unpinned panel checks that it still has focus, and how many checks in a row it has to be gone for
+const FOCUS_CHECK_INTERVAL = 75;
+const FOCUS_CHECKS_MISSED = 2;
+
 export type PanelLimit = {
     title: string;
     percent: number;
@@ -281,7 +288,58 @@ export class UsageWindow {
             this.isAtRightCorner = false;
             this.sendData();
         }
+
+        // Clicking something else while it was pinned took its focus, and it needs some to lose
+        if (!isPinned && isOpen && window!.isVisible() && process.platform == "darwin") {
+            window!.focus();
+            this.watchFocus(window!);
+        }
     }
+
+    // ********** Clicking Away on a Mac **********
+
+    // A Mac's blur event comes only when the panel was the app's main window. After a click elsewhere, a click on the
+    // panel gives it focus without making it main again, so the panel checks its focus itself
+    private focusTimer: NodeJS.Timeout | null = null;
+    private hadFocus: boolean = false;
+    private missedFocusChecks: number = 0;
+
+    private stopWatchingFocus(): void {
+        if (this.focusTimer != null) {
+            clearInterval(this.focusTimer);
+            this.focusTimer = null;
+        }
+    }
+
+    private checkFocus(window: BrowserWindow): void {
+        if (window.isDestroyed() || !window.isVisible() || this.core.getSettings().isPanelPinned) {
+            this.stopWatchingFocus();
+        }
+        else if (window.isFocused()) {
+            this.hadFocus = true;
+            this.missedFocusChecks = 0;
+        }
+        else if (this.hadFocus) {
+            this.missedFocusChecks += 1;
+
+            if (this.missedFocusChecks >= FOCUS_CHECKS_MISSED) {
+                this.stopWatchingFocus();
+                this.hide();
+            }
+        }
+    }
+
+    private watchFocus(window: BrowserWindow): void {
+        this.stopWatchingFocus();
+
+        if (process.platform == "darwin") {
+            this.hadFocus = false;
+            this.missedFocusChecks = 0;
+            this.focusTimer = setInterval(() => this.checkFocus(window), FOCUS_CHECK_INTERVAL);
+        }
+    }
+
+    // ********** Moving **********
 
     // On a Mac the page follows the pointer (attachMacDrag in usage.ts) and the panel is moved to match
     private startMove(window: BrowserWindow): void {
@@ -539,7 +597,15 @@ export class UsageWindow {
 
     private followResize(): void {
         if (this.resize != null) {
-            this.applyResize(getResizedWidth(this.resize, screen.getCursorScreenPoint()));
+            let width: number = getResizedWidth(this.resize, this.letGoAt ?? screen.getCursorScreenPoint());
+
+            if (this.catchUpTimer != null) {
+                let progress: number = Math.min((Date.now() - this.catchUpStartedAt) / FADE_DURATION, 1);
+
+                width = easeBetween(this.resize.startBounds.width, width, progress);
+            }
+
+            this.applyResize(width);
         }
     }
 
@@ -559,7 +625,17 @@ export class UsageWindow {
     }
 
     private endResize(): void {
-        if (this.resize != null && this.window != null && !this.window.isDestroyed()) {
+        let isOpen: boolean = this.window != null && !this.window.isDestroyed();
+
+        if (this.resize != null && isOpen && this.letGoAt == null && this.getIsStillCatchingUp()) {
+            this.letGoAt = screen.getCursorScreenPoint();
+
+            // A stage whose page is still loading never says it's drawn
+            if (this.stageStep == StageStep.Drawing) {
+                this.stageTimer = setTimeout(() => this.dropStage(), SIZE_WAIT);
+            }
+        }
+        else if (this.resize != null && this.window != null && isOpen && this.letGoAt == null) {
             this.resize = null;
 
             if (process.platform == "darwin") {
@@ -598,6 +674,13 @@ export class UsageWindow {
     private stage: BrowserWindow | null = null;
     private stageStep: string = StageStep.Away;
     private stageTimer: NodeJS.Timeout | null = null;
+
+    // The pointer is already on its way when the stage takes over, so the panel eases up to it instead of jumping
+    private catchUpTimer: NodeJS.Timeout | null = null;
+    private catchUpStartedAt: number = 0;
+
+    // Where the pointer let go, if that was before the panel had caught up with it
+    private letGoAt: PanelPosition | null = null;
 
     private getIsFromStage(sender: WebContents): boolean {
         return this.stage != null && !this.stage.isDestroyed() && sender == this.stage.webContents;
@@ -651,9 +734,56 @@ export class UsageWindow {
                 window.setOpacity(0);
                 this.stageStep = StageStep.Shown;
                 this.heldBounds = start;
-                this.followResize();
+                this.startCatchUp();
             });
         }
+    }
+
+    private startCatchUp(): void {
+        this.stopCatchUp();
+
+        if (!systemPreferences.getAnimationSettings().prefersReducedMotion) {
+            this.catchUpStartedAt = Date.now();
+            this.catchUpTimer = setInterval(() => {
+                let isCaughtUp: boolean = Date.now() - this.catchUpStartedAt >= FADE_DURATION;
+
+                this.followResize();
+
+                if (isCaughtUp) {
+                    this.stopCatchUp();
+                    this.finishLetGo();
+                }
+            }, FADE_STEP);
+        }
+        else {
+            this.followResize();
+            this.finishLetGo();
+        }
+    }
+
+    private stopCatchUp(): void {
+        if (this.catchUpTimer != null) {
+            clearInterval(this.catchUpTimer);
+            this.catchUpTimer = null;
+        }
+    }
+
+    private finishLetGo(): void {
+        if (this.letGoAt != null) {
+            this.followResize();
+            this.letGoAt = null;
+            this.endResize();
+        }
+    }
+
+    // Let go of before the panel has caught up, a resize still has some way to go; a plain click has none
+    private getIsStillCatchingUp(): boolean {
+        let isBehind: boolean = this.stageStep == StageStep.Drawing || this.stageStep == StageStep.Covering
+            || this.catchUpTimer != null;
+        let isChanged: boolean = this.resize != null
+            && getResizedWidth(this.resize, screen.getCursorScreenPoint()) != this.resize.startBounds.width;
+
+        return isBehind && isChanged;
     }
 
     private setStageTimer(next: () => void): void {
@@ -708,6 +838,8 @@ export class UsageWindow {
         let wasUsed: boolean = this.stageStep != StageStep.Away;
 
         this.stopStageTimer();
+        this.stopCatchUp();
+        this.letGoAt = null;
         this.stageStep = StageStep.Away;
         this.heldBounds = null;
 
@@ -945,6 +1077,9 @@ export class UsageWindow {
 
     private sizeWaitTimer: NodeJS.Timeout | null = null;
 
+    // Whether this window's page has reported a height yet
+    private hasHeight: boolean = false;
+
     // True from a click that opens the panel until its fade-in ends; heights then apply at once, never eased, so the
     // panel never resizes while it fades
     private isOpening: boolean = false;
@@ -1001,6 +1136,7 @@ export class UsageWindow {
             let isTaller: boolean = height > this.contentHeight + 1;
 
             this.contentHeight = height;
+            this.hasHeight = true;
             this.stopEasing();
 
             // While the panel is being dragged, its height waits until it's let go
@@ -1091,6 +1227,7 @@ export class UsageWindow {
     public toggle(trayBounds: Rectangle): void {
         if (this.window == null || this.window.isDestroyed()) {
             this.window = this.createWindow();
+            this.hasHeight = false;
         }
 
         if (this.window.isVisible()) {
@@ -1119,7 +1256,13 @@ export class UsageWindow {
                 clearTimeout(this.sizeWaitTimer);
             }
 
-            this.sizeWaitTimer = setTimeout(() => this.tryFinishOpening(), SIZE_WAIT);
+            let longest: number = FIRST_SIZE_WAIT;
+
+            if (this.hasHeight) {
+                longest = SIZE_WAIT;
+            }
+
+            this.sizeWaitTimer = setTimeout(() => this.tryFinishOpening(), longest);
         }
     }
 
@@ -1136,6 +1279,7 @@ export class UsageWindow {
         if (isWaiting) {
             window!.show();
             window!.focus();
+            this.watchFocus(window!);
             this.fade(window!, 0, 1, () => {
                 this.isOpening = false;
                 this.prepareStage();

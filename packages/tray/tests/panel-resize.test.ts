@@ -52,6 +52,23 @@ describe("resizing the panel", () => {
         assert.equal(getResizedWidth(resize, { x: 40, y: 30 }), 300);
     });
 
+    it("shouldNotJumpWhenACornerIsPulledBothWays", () => {
+        let resize: PanelResize = makeResize("bottom-right", 500, 200, false);
+        let last: number = getResizedWidth(resize, { x: -50, y: 0 });
+
+        assert.equal(last, 290);
+
+        // In by the side all along, and down more and more, past the point where down wins
+        for (let y = 1; y <= 120; y++) {
+            let width: number = getResizedWidth(resize, { x: -50, y: y });
+
+            assert.ok(Math.abs(width - last) <= 1, `${last} to ${width} at ${y}`);
+            last = width;
+        }
+
+        assert.equal(last, 383);
+    });
+
     it("shouldStopAtTheScreensEdgesAndTheSizeLimits", () => {
         assert.equal(getResizedWidth(makeResize("right", 1500, 200, false), { x: 300, y: 0 }), 420);
         assert.equal(getResizedWidth(makeResize("right", 100, 100, false), { x: 900, y: 0 }), 640);

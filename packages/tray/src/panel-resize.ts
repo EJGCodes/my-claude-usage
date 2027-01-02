@@ -61,7 +61,8 @@ export function getWidestFit(resize: PanelResize): number {
     return Math.min(sideRoom, endRoom * (bounds.width / bounds.height), resize.maxWidth);
 }
 
-// A corner follows whichever direction was dragged further, so the panel keeps up with the pointer
+// A corner follows whichever direction was dragged further, so the panel keeps up with the pointer. With one direction
+// making it bigger and the other smaller, they're added up, or it would jump as one overtook the other
 export function getResizedWidth(resize: PanelResize, cursor: Point): number {
     let bounds: Area = resize.startBounds;
     let changes: number[] = [];
@@ -85,7 +86,10 @@ export function getResizedWidth(resize: PanelResize, cursor: Point): number {
     let change: number = changes[0] ?? 0;
 
     for (let i = 1; i < changes.length; i++) {
-        if (Math.abs(changes[i]!) > Math.abs(change)) {
+        if (changes[i]! * change < 0) {
+            change += changes[i]!;
+        }
+        else if (Math.abs(changes[i]!) > Math.abs(change)) {
             change = changes[i]!;
         }
     }

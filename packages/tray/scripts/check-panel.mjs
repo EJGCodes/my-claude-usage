@@ -68,6 +68,7 @@ const { mergeSettings } = await import("../../core/dist/index.js");
 let settings = mergeSettings({ theme: "dark", panelPosition: { x: 420, y: 160 } });
 let panel = null;
 let getRealCursor = null;
+let onMenuClick = () => null;
 
 function makeLimit(key, kind, label, percent) {
     return { key, kind, label, percent, resetsAt: new Date(Date.now() + 9e6).toISOString(), isActive: true,
@@ -241,6 +242,56 @@ async function checkPageResize(window, side, outside, moveX) {
                + `${backward} steps backward; page follows: ${isFollowed}; settled: ${isKept}`, true);
 }
 
+// A flick inward by the corner, let go before the stage has even shown. The panel has to get there, in small steps
+async function checkQuickResize(window) {
+    let start = getPanel(window);
+    let room = getRoom();
+    let x = start.width + room - 1;
+    let y = start.height + room - 1;
+    let widths = [start.width];
+    let isDone = false;
+    let sent = (type) => window.webContents.sendInputEvent({ type, x, y, button: "left", clickCount: 1,
+                                                              modifiers: ["leftButtonDown"] });
+    let looking = (async () => {
+        while (!isDone) {
+            widths.push((await getDrawn(window)).width);
+            await wait(5);
+        }
+    })();
+
+    cursor = { x: start.x + start.width, y: start.y + start.height };
+    sent("mouseDown");
+
+    // The press has to reach the app before the pointer moves, or the first step isn't part of the drag
+    for (let i = 0; i < 100 && panel.resize == null; i++) {
+        await wait(5);
+    }
+
+    for (let i = 1; i <= 5; i++) {
+        cursor = { x: start.x + start.width - (i * 12), y: start.y + start.height - (i * 17) };
+        sent("mouseMove");
+        await wait(16);
+    }
+
+    sent("mouseUp");
+    await wait(1500);
+    isDone = true;
+    await looking;
+
+    let biggest = 0;
+
+    for (let i = 1; i < widths.length; i++) {
+        biggest = Math.max(biggest, Math.abs(widths[i] - widths[i - 1]));
+    }
+
+    let end = getPanel(window);
+    let fit = await getFit(window);
+
+    // In one jump it would be 60. A slow Mac draws fewer steps, so each is bigger
+    report("A quick flick resizes smoothly", end.width == start.width - 60 && biggest <= 40 && fit.isGood,
+           `${start.width} to ${end.width} wide, biggest step ${biggest.toFixed(0)}; ${fit.details}`, true);
+}
+
 async function checkUse(window) {
     let start = window.getBounds();
     let page = (code) => window.webContents.executeJavaScript(code);
@@ -275,6 +326,7 @@ async function checkUse(window) {
         await checkPageResize(window, "right", 5, 30);
         await checkPageResize(window, "left", 5, -30);
         await checkPageResize(window, "bottom-right", 3, 20);
+        await checkQuickResize(window);
         report("The stage goes away after resizing", window.getOpacity() == 1 && !panel.stage.isVisible(),
                `panel's opacity: ${window.getOpacity()}, stage showing: ${panel.stage.isVisible()}`, true);
     }
@@ -456,13 +508,101 @@ async function checkMacResize(window, side, outside, change) {
 }
 
 // Unpinned, the panel has to close when the desktop is clicked, and open again from the menu bar
-async function checkDesktopClick(window, blurListeners) {
+// Another app's window, under the panel
+async function openOther() {
+    let script = path.join(OUT_DIR, "other.mjs");
+    let area = screen.getPrimaryDisplay().workArea;
+
+    fs.writeFileSync(script, `
+        import { app, BrowserWindow } from "electron";
+        app.setPath("userData", ${JSON.stringify(path.join(OUT_DIR, "data3"))});
+        app.whenReady().then(() => {
+            new BrowserWindow({ ...${JSON.stringify(area)}, backgroundColor: "#ff00ff" });
+            setTimeout(() => app.exit(), 30000);
+        });`);
+
+    let other = spawn(process.execPath, [script], { stdio: "ignore" });
+
+    await wait(5000);
+    return other;
+}
+
+// Pinned, a click on another window, unpinned by a click on the pin, and that other window again
+async function checkClickAway(window) {
+    let other = await openOther();
     let area = screen.getPrimaryDisplay().workArea;
     let bounds = getPanel(window);
+    let away = { x: area.x + 60, y: area.y + Math.round(area.height / 2) };
+    let blurs = 0;
+    let code = `(() => {
+        let pin = document.getElementById("pinButton").getBoundingClientRect();
+        return [pin.left + (pin.width / 2), pin.top + (pin.height / 2)];
+    })()`;
+    let [pinX, pinY] = await window.webContents.executeJavaScript(code);
+    let pin = { x: window.getBounds().x + Math.round(pinX), y: window.getBounds().y + Math.round(pinY) };
 
-    for (let i = 0; i < blurListeners.length; i++) {
-        window.on("blur", blurListeners[i]);
+    if (away.x > bounds.x - 30) {
+        away.x = area.x + area.width - 60;
     }
+
+    window.on("blur", () => {
+        blurs += 1;
+    });
+    cursor = null;
+    await dragPointer(away.x, away.y, 0, 0);
+    await wait(600);
+
+    let hadFocus = window.isFocused();
+
+    await dragPointer(pin.x, pin.y, 0, 0);
+    await wait(800);
+
+    let isReady = !settings.isPanelPinned && window.isVisible();
+    let hasFocus = window.isFocused();
+
+    await takePicture("3-unpinned");
+    blurs = 0;
+    await dragPointer(away.x, away.y, 0, 0);
+    await wait(1000);
+    report("Unpinned panel closes when another window is clicked", isReady && !window.isVisible(),
+           `unpinned and open before: ${isReady}, closed: ${!window.isVisible()}; focus while pinned: ${hadFocus}, `
+           + `after unpinning: ${hasFocus}; blur events: ${blurs}`, isReady);
+    other.kill();
+    await wait(1000);
+}
+
+// The click that closes the panel mustn't open it again
+async function checkMenuClick(window, menu) {
+    let bounds = menu.getBounds();
+    let clicks = 0;
+
+    if (!window.isVisible()) {
+        panel.toggle(bounds);
+        await wait(1500);
+    }
+
+    let wasOpen = window.isVisible();
+
+    onMenuClick = () => {
+        clicks += 1;
+        panel.toggle(bounds);
+    };
+    await dragPointer(bounds.x + (bounds.width / 2), bounds.y + (bounds.height / 2), 0, 0);
+    await wait(1500);
+    report("A click on the menu bar icon closes the panel", wasOpen && !window.isVisible(),
+           `open before: ${wasOpen}, clicks that arrived: ${clicks}, closed: ${!window.isVisible()}`,
+           wasOpen && clicks > 0);
+    onMenuClick = () => null;
+
+    if (!window.isVisible()) {
+        panel.toggle({ x: 0, y: 0, width: 0, height: 0 });
+        await wait(1500);
+    }
+}
+
+async function checkDesktopClick(window) {
+    let area = screen.getPrimaryDisplay().workArea;
+    let bounds = getPanel(window);
 
     window.focus();
     await wait(500);
@@ -514,8 +654,8 @@ function makeMenu() {
     let noUpdates = { getNewVersion: () => null, getIsAsking: () => false, checkNow: () => null,
                       openDownload: () => null };
     let menu = new TrayMenu(core, { getIsSignedIn: () => false }, path.resolve("assets", "tray.png"),
-                            { onLeftClick: () => null, onOpenSettings: () => null, onOpenNotifications: () => null,
-                              updateCheck: noUpdates });
+                            { onLeftClick: () => onMenuClick(), onOpenSettings: () => null,
+                              onOpenNotifications: () => null, updateCheck: noUpdates });
 
     menu.refresh();
     report("Menu builds", menu.menu.items.length > 8, `${menu.menu.items.length} items`, true);
@@ -570,7 +710,9 @@ async function check() {
     let window = panel.window;
     let blurListeners = window.listeners("blur");
 
+    // Other windows come and go during the checks, and the panel has to stay
     window.removeAllListeners("blur");
+    panel.checkFocus = () => null;
 
     await checkUse(window);
 
@@ -580,8 +722,20 @@ async function check() {
 
     if (IS_MAC) {
         await checkFullscreen(window);
-        await click(window, "pinButton");
-        await checkDesktopClick(window, blurListeners);
+
+        for (let i = 0; i < blurListeners.length; i++) {
+            window.on("blur", blurListeners[i]);
+        }
+
+        delete panel.checkFocus;
+        await checkClickAway(window);
+
+        if (settings.isPanelPinned) {
+            await click(window, "pinButton");
+        }
+
+        await checkMenuClick(window, menu);
+        await checkDesktopClick(window);
         await takeMenuPicture(menu);
     }
     else {
