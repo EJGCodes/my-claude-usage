@@ -41,7 +41,11 @@ mac:
               - x64
     icon: assets/icon-1024.png
     category: public.app-category.developer-tools
-    identity: null
+
+    # "-" is a free signature made on the spot. Without one, an Apple silicon Mac won't open the app at all; with it,
+    # people still have to allow the app once in System Settings. It can't be combined with the hardened runtime
+    identity: "-"
+    hardenedRuntime: false
     extendInfo:
         # A menu bar app, with no Dock icon
         LSUIElement: true

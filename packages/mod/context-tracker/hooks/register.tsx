@@ -194,6 +194,9 @@ export const register: Register = (on) => {
         // One column wide and half a row tall is about square in the desktop app; a terminal draws a whole cell
         let swatchWidth: number = 1;
         let swatchHeight: number = 0.5;
+
+        // When the legend needs a second row, this keeps the two apart; a terminal's rows are far enough apart already
+        let legendRowGap: number = 0.5;
         let trackColor: string = "promptBorder";
 
         // VS Code's chat is usually narrow, so there it's one bar beside the number, with no legend, and the same
@@ -216,6 +219,7 @@ export const register: Register = (on) => {
         if (e.surface == "terminal") {
             barHeight = 1;
             swatchHeight = 1;
+            legendRowGap = 0;
             trackColor = "userMessageBackground";
         }
 
@@ -238,7 +242,8 @@ export const register: Register = (on) => {
                         <Text weight="semibold" tabular>{`${context.percent}%`}</Text>
                     </Box>
                 </Box>
-                {hasLegend && <Box width="100%" flexWrap="wrap" justifyContent="center" columnGap={2}>
+                {hasLegend && <Box width="100%" flexWrap="wrap" justifyContent="center" columnGap={2}
+                                   rowGap={legendRowGap}>
                     {context.parts.map((part) => (
                         <Box gap={1} alignItems="center" flexShrink={0}>
                             <Box width={swatchWidth} height={swatchHeight} flexShrink={0}

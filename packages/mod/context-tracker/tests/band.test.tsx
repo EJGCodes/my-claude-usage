@@ -157,6 +157,16 @@ test("shows both MCP rows as one entry, in the bar and the legend", async ($, on
     await ui.unmount();
 });
 
+test("keeps the legend's rows apart on the desktop app when it wraps", async ($, on) => {
+    await startWith($, on, null);
+
+    let ui = await $.ui.mount({ ...BAND, surface: "desktop" });
+    let legend: any = (await ui.findAll({ type: "Box" })).find((box: any) => box.props?.columnGap === 2);
+
+    expect(legend?.props?.rowGap).toBe(0.5);
+    await ui.unmount();
+});
+
 test("colors MCP pink and gives gray categories the village colors", async ($, on) => {
     await startWith($, on, null);
 

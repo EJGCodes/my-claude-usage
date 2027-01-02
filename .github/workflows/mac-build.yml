@@ -1,0 +1,88 @@
+# Builds the Mac app, since that only works on a Mac. Runs only when started by hand: on GitHub, open Actions, choose
+# Mac Build, then Run workflow. The finished .dmg files are at the bottom of the run's page
+name: Mac Build
+
+on:
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+jobs:
+    build:
+        runs-on: macos-latest
+        timeout-minutes: 30
+
+        steps:
+            # Actions are pinned to exact commits, so a changed tag can't slip different code into the build
+            - name: Get the code
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+
+            - name: Set up pnpm
+              uses: pnpm/action-setup@9bbca1e9dc2902adb87e8780fe5c98796985a62d # v6.1.1
+              with:
+                  version: 12.26.0
+
+            - name: Set up Node
+              uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version: 24
+                  cache: pnpm
+
+            - name: Install packages
+              run: pnpm install --frozen-lockfile
+
+            - name: Compile
+              run: pnpm run build
+
+            - name: Run the tests
+              run: pnpm run test
+
+            - name: Package the app
+              working-directory: packages/tray
+              run: |
+                  node scripts/build-app.mjs
+                  pnpm exec electron-builder --mac --publish never
+
+            # An app that isn't signed properly won't open on an Apple silicon Mac at all
+            - name: Check the signatures
+              working-directory: packages/tray/build/release
+              run: |
+                  for app in mac*/*.app; do
+                      echo "Checking $app"
+                      codesign --verify --deep --strict --verbose=2 "$app"
+                  done
+
+            # Opens the real app with an empty data folder; it writes api.json once it's up and running
+            - name: Check that the app starts
+              working-directory: packages/tray/build/release
+              env:
+                  MCU_DATA_DIR: ${{ runner.temp }}/mcu-data
+              run: |
+                  "mac-arm64/My Claude Usage.app/Contents/MacOS/My Claude Usage" > "$RUNNER_TEMP/app.log" 2>&1 &
+                  app=$!
+
+                  for _ in $(seq 30); do
+                      if [ -f "$MCU_DATA_DIR/api.json" ]; then
+                          break
+                      fi
+
+                      sleep 1
+                  done
+
+                  # A few more seconds, to catch a crash just after starting
+                  sleep 5
+                  cat "$RUNNER_TEMP/app.log"
+                  test -f "$MCU_DATA_DIR/api.json"
+                  kill -0 "$app"
+                  kill "$app"
+
+            - name: Save the .dmg files
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: my-claude-usage-mac
+                  path: packages/tray/build/release/*.dmg
+                  if-no-files-found: error
+                  retention-days: 30
