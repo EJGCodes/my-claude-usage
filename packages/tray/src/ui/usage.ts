@@ -377,6 +377,8 @@ function attachFocusRings(): void {
 // The content's own height, borders included: the page's scroll height never drops below the window's, so the panel
 // could grow but never shrink back, such as after Fable is hidden
 function fitWindow(): void {
+    // Measured and divided by the same scale, even when the window's size has just changed
+    applyScale();
     bridge.setHeight(getElement("panel").getBoundingClientRect().height / getScale());
 }
 

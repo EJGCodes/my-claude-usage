@@ -198,7 +198,8 @@ async function checkUse(window) {
            `moved ${moved.x - start.x}, ${moved.y - start.y} of 90, 40`, true);
 
     if (IS_MAC) {
-        await checkMacResize(window);
+        await checkMacResize(window, "inside", -1, 60);
+        await checkMacResize(window, "outside", 2, -40);
     }
     else {
         await checkPageResize(window);
@@ -256,7 +257,7 @@ const DRAG_SCRIPT = `
         send(1, x, y);
         delay(0.2);
 
-        for (let i = 1; i <= 120; i++) {
+        for (let i = 1; i <= 120 && moveX != 0; i++) {
             send(6, x + ((moveX * i) / 120), y + ((moveY * i) / 120));
             delay(0.02);
         }
@@ -264,8 +265,14 @@ const DRAG_SCRIPT = `
         send(2, x + moveX, y + moveY);
     }`;
 
-// The edges that should stay put have to, the width may only grow, and the panel has to be drawn all the way through
-async function checkMacResize(window) {
+function dragPointer(x, y, moveX, moveY) {
+    return promisify(execFile)("osascript", ["-l", "JavaScript", "-e", DRAG_SCRIPT,
+                                             ...[x, y, moveX, moveY].map(String)]);
+}
+
+// Drags the right edge, pressed this far from it. The other edges have to stay put, the width may only go one way, and
+// the panel has to be drawn all the way through
+async function checkMacResize(window, place, offset, moveX) {
     let start = window.getBounds();
     let seen = [];
     let files = [];
@@ -275,14 +282,13 @@ async function checkMacResize(window) {
     await wait(500);
     window.on("resize", note);
 
-    let dragging = promisify(execFile)("osascript", ["-l", "JavaScript", "-e", DRAG_SCRIPT,
-                                                     String(start.x + start.width - 1), String(start.y + 200),
-                                                     "60", "0"]);
+    let pressX = start.x + start.width + offset;
+    let dragging = dragPointer(pressX, start.y + 200, moveX, 0);
 
     await wait(700);
 
     for (let i = 1; i <= 5; i++) {
-        files.push(await takePicture(`1-resizing-${i}`));
+        files.push(await takePicture(`1-resizing-${place}-${i}`));
         await wait(150);
     }
 
@@ -292,13 +298,13 @@ async function checkMacResize(window) {
     window.off("resize", note);
 
     let pointer = getRealCursor();
-    let isPointerMoved = Math.abs(pointer.x - (start.x + start.width + 59)) < 6;
+    let isPointerMoved = Math.abs(pointer.x - (pressX + moveX)) < 6;
     let backward = 0;
     let drift = 0;
     let drawn = 0;
 
     for (let i = 0; i < seen.length; i++) {
-        if (i > 0 && seen[i].width < seen[i - 1].width) {
+        if (i > 0 && (seen[i].width - seen[i - 1].width) * moveX < 0) {
             backward += 1;
         }
 
@@ -315,15 +321,50 @@ async function checkMacResize(window) {
     let fit = await getFit(window);
 
     // Without the right to move the pointer, this machine can't say anything about resizing
-    report("Real pointer moved", isPointerMoved, `at ${pointer.x}, ${pointer.y}; problem: ${problem}`, false);
-    report("Resizing with the real pointer", Math.abs(end.width - start.width - 60) <= 6 && fit.isGood,
+    report(`Real pointer moved (${place})`, isPointerMoved, `at ${pointer.x}, ${pointer.y}; problem: ${problem}`,
+           false);
+    report(`Resizing from ${place} the edge`, Math.abs(end.width - start.width - moveX) <= 6 && fit.isGood,
            `${start.width} to ${end.width} wide in ${seen.length} steps; ${fit.details}`, isPointerMoved);
-    report("Resizing is steady", seen.length > 5 && backward == 0 && drift <= 1,
+    report(`Resizing is steady (${place})`, seen.length > 5 && backward == 0 && drift <= 1,
            `${backward} steps backward, other edges moved up to ${drift}`, isPointerMoved);
-    report("No flashes while resizing", drawn == files.length, `drawn in ${drawn} of ${files.length} pictures`,
+    report(`No flashes while resizing (${place})`, drawn == files.length,
+           `drawn in ${drawn} of ${files.length} pictures`,
            isPointerMoved);
     core.updateSettings({ theme: "dark" });
     await wait(500);
+}
+
+// Unpinned, the panel has to close when the desktop is clicked, and open again from the menu bar
+async function checkDesktopClick(window, blurListeners) {
+    let area = screen.getPrimaryDisplay().workArea;
+    let bounds = window.getBounds();
+
+    for (let i = 0; i < blurListeners.length; i++) {
+        window.on("blur", blurListeners[i]);
+    }
+
+    window.focus();
+    await wait(500);
+    await dragPointer(area.x + 40, area.y + area.height - 60, 0, 0);
+    await wait(1500);
+    await takePicture("3-desktop-clicked");
+
+    let isClosed = !window.isVisible();
+
+    if (!isClosed) {
+        panel.hide();
+        await wait(600);
+    }
+
+    panel.toggle({ x: 0, y: 0, width: 0, height: 0 });
+    await wait(1500);
+
+    let picture = await takePicture("4-opened-again");
+    let isBack = await getShows(picture, bounds.x + bounds.width - 6, bounds.y + 60, PANEL_DARK);
+
+    report("Unpinned panel closes when the desktop is clicked", isClosed, `closed: ${isClosed}`, false);
+    report("Panel opens again afterward", window.isVisible() && isBack,
+           `open: ${window.isVisible()}, on the screen: ${isBack}`, false);
 }
 
 async function checkFullscreen(window) {
@@ -363,7 +404,7 @@ function makeMenu() {
 // A picture to look at; an open menu holds everything else up, so the picture is taken from outside
 async function takeMenuPicture(menu) {
     let bounds = menu.getBounds();
-    let picture = path.join(OUT_DIR, "3-menu.png");
+    let picture = path.join(OUT_DIR, "5-menu.png");
 
     report("Menu bar icon size", bounds.width >= 24 && bounds.height >= 20, `${bounds.width} by ${bounds.height}`,
            false);
@@ -403,6 +444,7 @@ async function check() {
         }
 
         BrowserWindow.prototype.isResizable = () => true;
+        BrowserWindow.prototype.isHiddenInMissionControl = () => !settings.isPanelPinned;
     }
 
     panel = new UsageWindow(core, path.resolve("."), () => null, () => true);
@@ -410,6 +452,8 @@ async function check() {
     await wait(1800);
 
     let window = BrowserWindow.getAllWindows()[0];
+
+    let blurListeners = window.listeners("blur");
 
     window.removeAllListeners("blur");
 
@@ -426,6 +470,8 @@ async function check() {
 
     if (IS_MAC) {
         await checkFullscreen(window);
+        await click(window, "pinButton");
+        await checkDesktopClick(window, blurListeners);
         await takeMenuPicture(menu);
     }
     else {

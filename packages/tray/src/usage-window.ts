@@ -31,6 +31,11 @@ const START_HEIGHT = 260;
 // and its content together, keeping its shape
 const LAYOUT_WIDTH = 340;
 
+// The panel's height follows its width, so a Mac only needs limits it never reaches. Not 0: while the user resizes,
+// Electron takes that as no height at all rather than no limit
+const MAC_MIN_HEIGHT = 1;
+const MAC_MAX_HEIGHT = 10000;
+
 // A press that moves less than this is a click, not a drag
 const MOVE_START = 3;
 
@@ -505,8 +510,8 @@ export class UsageWindow {
         let settings: Settings = this.core.getSettings();
 
         if (process.platform == "darwin" && !this.isMacResizing) {
-            window.setMinimumSize(settings.panelMinWidth, 0);
-            window.setMaximumSize(settings.panelMaxWidth, 0);
+            window.setMinimumSize(settings.panelMinWidth, MAC_MIN_HEIGHT);
+            window.setMaximumSize(settings.panelMaxWidth, MAC_MAX_HEIGHT);
             window.setAspectRatio(LAYOUT_WIDTH / this.contentHeight);
 
             if (window.isResizable() == settings.isPanelSizeLocked) {
@@ -563,6 +568,14 @@ export class UsageWindow {
     // On a Mac, a window above the others also has to join every space to show over a fullscreen app. Changed only
     // when it's different, since joining the spaces takes the window away for a moment
     private applyMacLayer(window: BrowserWindow, isOnTop: boolean): void {
+        let isPinned: boolean = this.core.getSettings().isPanelPinned;
+
+        // A click on the desktop sweeps windows to the screen's edges. An unpinned panel is like an open menu, so it's
+        // hidden then instead of being left there out of reach
+        if (window.isHiddenInMissionControl() == isPinned) {
+            window.setHiddenInMissionControl(!isPinned);
+        }
+
         if (window.isAlwaysOnTop() != isOnTop || window.isVisibleOnAllWorkspaces() != isOnTop) {
             window.setAlwaysOnTop(isOnTop);
             window.setVisibleOnAllWorkspaces(isOnTop, {
@@ -881,6 +894,7 @@ export class UsageWindow {
             let window: BrowserWindow = this.window;
 
             this.isClosing = false;
+            this.isMacResizing = false;
 
             if (this.userPosition != null) {
                 this.placeAtUserPosition(this.userPosition);
