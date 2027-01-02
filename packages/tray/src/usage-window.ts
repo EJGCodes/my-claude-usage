@@ -31,6 +31,10 @@ const START_HEIGHT = 260;
 // and its content together, keeping its shape
 const LAYOUT_WIDTH = 340;
 
+// A Mac reports every step of a drag and never its end, so there the panel counts as let go once it's been still this
+// long
+const MAC_SETTLE_WAIT = 250;
+
 // Opening and closing fade at the same speed, per the motion rules; with reduced motion they're instant
 const FADE_DURATION = 180;
 const FADE_STEP = 15;
@@ -112,6 +116,7 @@ export class UsageWindow {
     // Where the user dragged the panel; it reopens there, after restarts too
     private userPosition: PanelPosition | null = null;
     private isUserMoving: boolean = false;
+    private settleTimer: NodeJS.Timeout | null = null;
 
     // While pinned the panel sits in a corner of the screen; a bottom corner keeps its bottom edge put as it resizes
     private isSnapped: boolean = false;
@@ -189,6 +194,47 @@ export class UsageWindow {
             this.isAtBottomCorner = false;
             this.isAtRightCorner = false;
             this.sendData();
+        }
+    }
+
+    private stopSettling(): void {
+        if (this.settleTimer != null) {
+            clearTimeout(this.settleTimer);
+            this.settleTimer = null;
+        }
+    }
+
+    // Each step of a drag starts the wait over
+    private settleWhenStill(window: BrowserWindow): void {
+        this.stopSettling();
+
+        if (this.isUserMoving) {
+            this.settleTimer = setTimeout(() => {
+                this.settleTimer = null;
+
+                if (!window.isDestroyed()) {
+                    this.settleMove(window);
+                }
+            }, MAC_SETTLE_WAIT);
+        }
+    }
+
+    // Where a dragged panel ends up once it's let go
+    private settleMove(window: BrowserWindow): void {
+        if (this.isUserMoving) {
+            let kept: Rectangle = this.keepOnScreen(window.getBounds());
+
+            this.isUserMoving = false;
+
+            // A pinned panel let go near a corner glides into it; anywhere else it stays where it was put, gliding
+            // back whole onto the screen holding most of it if it was left partly past an edge
+            if (this.core.getSettings().isPanelPinned && this.getIsByCorner(window)) {
+                this.snapToCorner(window);
+            }
+            else {
+                this.placeFreely({ x: kept.x, y: kept.y });
+                this.glideTo(window, () => kept);
+            }
         }
     }
 
@@ -523,20 +569,11 @@ export class UsageWindow {
             this.stopEasing();
         });
         window.on("moved", () => {
-            if (this.isUserMoving) {
-                let kept: Rectangle = this.keepOnScreen(window.getBounds());
-
-                this.isUserMoving = false;
-
-                // A pinned panel let go near a corner glides into it; anywhere else it stays where it was put, gliding
-                // back whole onto the screen holding most of it if it was left partly past an edge
-                if (this.core.getSettings().isPanelPinned && this.getIsByCorner(window)) {
-                    this.snapToCorner(window);
-                }
-                else {
-                    this.placeFreely({ x: kept.x, y: kept.y });
-                    this.glideTo(window, () => kept);
-                }
+            if (process.platform == "darwin") {
+                this.settleWhenStill(window);
+            }
+            else {
+                this.settleMove(window);
             }
         });
         window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
