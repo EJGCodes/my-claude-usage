@@ -31,20 +31,20 @@ export function getIsResizeSide(value: unknown): value is string {
     return typeof value === "string" && SIDES.includes(value);
 }
 
-function getIsRightFixed(resize: PanelResize): boolean {
+export function getIsRightFixed(resize: PanelResize): boolean {
     let isSideways: boolean = resize.side.includes("left") || resize.side.includes("right");
 
     return resize.side.includes("left") || (!isSideways && resize.isRightKept);
 }
 
-function getIsBottomFixed(resize: PanelResize): boolean {
+export function getIsBottomFixed(resize: PanelResize): boolean {
     let isUpright: boolean = resize.side.includes("top") || resize.side.includes("bottom");
 
     return resize.side.includes("top") || (!isUpright && resize.isBottomKept);
 }
 
 // The widest the panel can get before it leaves the screen, sideways or up and down, from the sides that stay put
-function getWidestFit(resize: PanelResize): number {
+export function getWidestFit(resize: PanelResize): number {
     let bounds: Area = resize.startBounds;
     let area: Area = resize.workArea;
     let sideRoom: number = (area.x + area.width) - bounds.x;

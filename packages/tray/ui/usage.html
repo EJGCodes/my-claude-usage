@@ -10,46 +10,48 @@
         <link rel="stylesheet" href="usage.css" />
     </head>
     <body>
-        <div id="panel" class="panel">
-            <header class="panel-header">
-                <h1 class="panel-title">My Claude Usage</h1>
-                <div class="header-actions">
-                    <button id="pinButton" class="icon-button quiet-button pin-button" type="button"
-                            aria-pressed="false"
-                            aria-label="Pin the panel" title="Pin the panel">
-                        <span class="icon icon-pin" aria-hidden="true"></span>
+        <div id="frame" class="frame">
+            <div id="panel" class="panel">
+                <header class="panel-header">
+                    <h1 class="panel-title">My Claude Usage</h1>
+                    <div class="header-actions">
+                        <button id="pinButton" class="icon-button quiet-button pin-button" type="button"
+                                aria-pressed="false"
+                                aria-label="Pin the panel" title="Pin the panel">
+                            <span class="icon icon-pin" aria-hidden="true"></span>
+                        </button>
+                        <button id="themeToggle" class="icon-button quiet-button" type="button"
+                                aria-label="Switch to dark mode"
+                                title="Switch to dark mode">
+                            <span id="themeIcon" class="icon icon-moon" aria-hidden="true"></span>
+                        </button>
+                        <button id="closeButton" class="icon-button quiet-button" type="button" aria-label="Close"
+                                title="Close">
+                            <span class="icon icon-close" aria-hidden="true"></span>
+                        </button>
+                    </div>
+                </header>
+                <main>
+                    <ul id="limitList" class="limit-list" aria-live="polite"></ul>
+                    <p id="loginHelp" class="login-help" hidden="hidden"></p>
+                    <p id="emptyNote" class="muted-text" hidden="hidden">No usage numbers yet.</p>
+                </main>
+                <section id="copyArea" class="copy-area" aria-label="Quick actions" hidden="hidden">
+                    <button id="copyButton" class="text-button copy-button" type="button" aria-live="polite">Copy
+                        usage info</button>
+                    <label id="fableRow" class="switch-row" hidden="hidden">
+                        <span>Show Fable</span>
+                        <input id="fableSwitch" class="switch" type="checkbox" role="switch" />
+                    </label>
+                </section>
+                <footer class="panel-footer">
+                    <p id="lastCheck" class="muted-text"></p>
+                    <button id="settingsButton" class="icon-button quiet-button" type="button"
+                            aria-label="Open settings" title="Open settings">
+                        <span class="icon icon-gear" aria-hidden="true"></span>
                     </button>
-                    <button id="themeToggle" class="icon-button quiet-button" type="button"
-                            aria-label="Switch to dark mode"
-                            title="Switch to dark mode">
-                        <span id="themeIcon" class="icon icon-moon" aria-hidden="true"></span>
-                    </button>
-                    <button id="closeButton" class="icon-button quiet-button" type="button" aria-label="Close"
-                            title="Close">
-                        <span class="icon icon-close" aria-hidden="true"></span>
-                    </button>
-                </div>
-            </header>
-            <main>
-                <ul id="limitList" class="limit-list" aria-live="polite"></ul>
-                <p id="loginHelp" class="login-help" hidden="hidden"></p>
-                <p id="emptyNote" class="muted-text" hidden="hidden">No usage numbers yet.</p>
-            </main>
-            <section id="copyArea" class="copy-area" aria-label="Quick actions" hidden="hidden">
-                <button id="copyButton" class="text-button copy-button" type="button" aria-live="polite">Copy
-                    usage info</button>
-                <label id="fableRow" class="switch-row" hidden="hidden">
-                    <span>Show Fable</span>
-                    <input id="fableSwitch" class="switch" type="checkbox" role="switch" />
-                </label>
-            </section>
-            <footer class="panel-footer">
-                <p id="lastCheck" class="muted-text"></p>
-                <button id="settingsButton" class="icon-button quiet-button" type="button" aria-label="Open settings"
-                        title="Open settings">
-                    <span class="icon icon-gear" aria-hidden="true"></span>
-                </button>
-            </footer>
+                </footer>
+            </div>
         </div>
         <div class="resize-edge" data-resize="top" aria-hidden="true"></div>
         <div class="resize-edge" data-resize="bottom" aria-hidden="true"></div>

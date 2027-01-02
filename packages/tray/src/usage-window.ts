@@ -17,7 +17,14 @@ import type {
 
 import { applySettingChanges } from "./app-settings.ts";
 import { easeBetween, getIsNearCorner } from "./panel-corner.ts";
-import { getIsResizeSide, getResizedBounds, getResizedWidth } from "./panel-resize.ts";
+import {
+    getIsBottomFixed,
+    getIsResizeSide,
+    getIsRightFixed,
+    getResizedBounds,
+    getResizedWidth,
+    getWidestFit
+} from "./panel-resize.ts";
 import type { PanelResize } from "./panel-resize.ts";
 import { getHasFableLimit } from "./limit-choice.ts";
 import { describeLoginHelp } from "./login-help.ts";
@@ -31,10 +38,9 @@ const START_HEIGHT = 260;
 // and its content together, keeping its shape
 const LAYOUT_WIDTH = 340;
 
-// The panel's height follows its width, so a Mac only needs limits it never reaches. Not 0: while the user resizes,
-// Electron takes that as no height at all rather than no limit
-const MAC_MIN_HEIGHT = 1;
-const MAC_MAX_HEIGHT = 10000;
+// See-through room around the panel on a Mac, as in usage.css and usage.ts. Its resize edges reach into it, so a press
+// just outside the panel still counts instead of landing on the desktop
+const MAC_ROOM = 10;
 
 // A press that moves less than this is a click, not a drag
 const MOVE_START = 3;
@@ -133,8 +139,8 @@ export class UsageWindow {
     // An edge or corner being dragged, from the page's own resize edges; null otherwise
     private resize: PanelResize | null = null;
 
-    // On a Mac the system does the resizing; true while the user is at it
-    private isMacResizing: boolean = false;
+    // On a Mac, where the panel is while it's resized inside its bigger window; null otherwise
+    private heldBounds: Rectangle | null = null;
 
     // Opened under the tray icon, as on a Mac's menu bar, the panel hangs from its top edge
     private isBelowTray: boolean = false;
@@ -192,8 +198,50 @@ export class UsageWindow {
         });
         ipcMain.on("mcu:move-follow", () => this.followMove());
         ipcMain.on("mcu:move-end", () => this.endMove());
+        ipcMain.on("mcu:resize-held", () => this.growWindow());
         ipcMain.on("mcu:resize-move", () => this.followResize());
         ipcMain.on("mcu:resize-end", () => this.endResize());
+    }
+
+    // ********** Place and Size **********
+
+    private getRoom(): number {
+        let room: number = 0;
+
+        if (process.platform == "darwin") {
+            room = MAC_ROOM;
+        }
+
+        return room;
+    }
+
+    // The panel the user sees, without the see-through room a Mac's window has around it
+    private getPanelBounds(window: BrowserWindow): Rectangle {
+        let room: number = this.getRoom();
+        let bounds: Rectangle = window.getBounds();
+        let panel: Rectangle = {
+            x: bounds.x + room,
+            y: bounds.y + room,
+            width: bounds.width - (room * 2),
+            height: bounds.height - (room * 2)
+        };
+
+        return this.heldBounds ?? panel;
+    }
+
+    private setPanelBounds(window: BrowserWindow, panel: Rectangle): void {
+        let room: number = this.getRoom();
+
+        window.setBounds({
+            x: panel.x - room,
+            y: panel.y - room,
+            width: panel.width + (room * 2),
+            height: panel.height + (room * 2)
+        });
+    }
+
+    private setPanelPosition(window: BrowserWindow, x: number, y: number): void {
+        window.setPosition(x - this.getRoom(), y - this.getRoom());
     }
 
     // ********** Pinning **********
@@ -218,7 +266,7 @@ export class UsageWindow {
 
     // On a Mac the page follows the pointer (attachMacDrag in usage.ts) and the panel is moved to match
     private startMove(window: BrowserWindow): void {
-        this.move = { bounds: window.getBounds(), cursor: screen.getCursorScreenPoint(), hasMoved: false };
+        this.move = { bounds: this.getPanelBounds(window), cursor: screen.getCursorScreenPoint(), hasMoved: false };
     }
 
     private followMove(): void {
@@ -233,7 +281,8 @@ export class UsageWindow {
             }
 
             if (this.move.hasMoved) {
-                this.window.setPosition(Math.round(this.move.bounds.x + x), Math.round(this.move.bounds.y + y));
+                this.setPanelPosition(this.window, Math.round(this.move.bounds.x + x),
+                                      Math.round(this.move.bounds.y + y));
             }
         }
     }
@@ -256,7 +305,7 @@ export class UsageWindow {
     // Where a dragged panel ends up once it's let go
     private settleMove(window: BrowserWindow): void {
         if (this.isUserMoving) {
-            let kept: Rectangle = this.keepOnScreen(window.getBounds());
+            let kept: Rectangle = this.keepOnScreen(this.getPanelBounds(window));
 
             this.isUserMoving = false;
 
@@ -273,7 +322,7 @@ export class UsageWindow {
     }
 
     private getIsByCorner(window: BrowserWindow): boolean {
-        let bounds: Rectangle = window.getBounds();
+        let bounds: Rectangle = this.getPanelBounds(window);
 
         return getIsNearCorner(bounds, screen.getDisplayMatching(bounds).workArea);
     }
@@ -291,7 +340,7 @@ export class UsageWindow {
     // Where the panel sits in its corner at this size, flush with the screen's work area; worked out again whenever
     // the size changes, so a panel that shrinks or widens never ends up short of the edges
     private getCornerPosition(window: BrowserWindow, width: number, height: number): PanelPosition {
-        let area: Rectangle = screen.getDisplayMatching(window.getBounds()).workArea;
+        let area: Rectangle = screen.getDisplayMatching(this.getPanelBounds(window)).workArea;
         let position: PanelPosition = { x: area.x, y: area.y };
 
         if (this.isAtRightCorner) {
@@ -310,7 +359,7 @@ export class UsageWindow {
         let edges: string[] = [];
 
         if (this.window != null && !this.window.isDestroyed()) {
-            let bounds: Rectangle = this.window.getBounds();
+            let bounds: Rectangle = this.getPanelBounds(this.window);
             let area: Rectangle = screen.getDisplayMatching(bounds).workArea;
 
             if (Math.abs(bounds.y - area.y) <= 1) {
@@ -335,7 +384,7 @@ export class UsageWindow {
 
     // The corner of the screen's work area nearest the panel's middle, flush with its edges so nothing shows past it
     private findCorner(window: BrowserWindow): PanelPosition {
-        let bounds: Rectangle = window.getBounds();
+        let bounds: Rectangle = this.getPanelBounds(window);
         let middle: PanelPosition = {
             x: Math.round(bounds.x + (bounds.width / 2)),
             y: Math.round(bounds.y + (bounds.height / 2))
@@ -356,7 +405,7 @@ export class UsageWindow {
 
     // Eases there at the fade's speed, or jumps with reduced motion, then keeps the corner as the panel's place
     private snapToCorner(window: BrowserWindow): void {
-        let start: PanelPosition = { x: window.getBounds().x, y: window.getBounds().y };
+        let start: PanelPosition = { x: this.getPanelBounds(window).x, y: this.getPanelBounds(window).y };
         let target: PanelPosition = this.findCorner(window);
         let startedAt: number = Date.now();
         let area: Rectangle = screen.getDisplayNearestPoint(target).workArea;
@@ -370,7 +419,7 @@ export class UsageWindow {
 
         // Aimed at the corner for the panel's size right now, since it may shrink as it moves
         this.glideTo(window, () => {
-            let bounds: Rectangle = window.getBounds();
+            let bounds: Rectangle = this.getPanelBounds(window);
 
             return this.getCornerPosition(window, bounds.width, bounds.height);
         });
@@ -386,7 +435,7 @@ export class UsageWindow {
     // Eases the panel to a spot at the fade's speed, or moves it at once with reduced motion. Once there, the sides
     // now on a screen edge drop their outline
     private glideTo(window: BrowserWindow, getTarget: () => PanelPosition): void {
-        let start: Rectangle = window.getBounds();
+        let start: Rectangle = this.getPanelBounds(window);
         let startedAt: number = Date.now();
 
         this.stopGlide();
@@ -394,7 +443,7 @@ export class UsageWindow {
         if (systemPreferences.getAnimationSettings().prefersReducedMotion) {
             let target: PanelPosition = getTarget();
 
-            window.setPosition(target.x, target.y);
+            this.setPanelPosition(window, target.x, target.y);
             this.sendData();
         }
         else {
@@ -404,7 +453,7 @@ export class UsageWindow {
                 if (!window.isDestroyed()) {
                     let target: PanelPosition = getTarget();
 
-                    window.setPosition(easeBetween(start.x, target.x, progress),
+                    this.setPanelPosition(window, easeBetween(start.x, target.x, progress),
                                        easeBetween(start.y, target.y, progress));
                 }
 
@@ -423,11 +472,15 @@ export class UsageWindow {
         this.stopGlide();
         this.stopEasing();
         this.resize = this.describeResize(window, side);
+
+        if (process.platform == "darwin") {
+            this.holdPage(window, this.resize);
+        }
     }
 
     // With no side, only what stays put matters: the corner it's in, or the taskbar under it
     private describeResize(window: BrowserWindow, side: string): PanelResize {
-        let bounds: Rectangle = window.getBounds();
+        let bounds: Rectangle = this.getPanelBounds(window);
         let settings: Settings = this.core.getSettings();
 
         return {
@@ -444,17 +497,17 @@ export class UsageWindow {
 
     // A size chosen in Settings applies to the panel right away, kept whole on its screen
     private applySavedSize(window: BrowserWindow): void {
-        let area: Rectangle = screen.getDisplayMatching(window.getBounds()).workArea;
+        let area: Rectangle = screen.getDisplayMatching(this.getPanelBounds(window)).workArea;
         let tallest: number = Math.floor((area.height / this.contentHeight) * LAYOUT_WIDTH);
         let width: number = Math.min(this.core.getSettings().panelWidth, tallest);
 
-        if (this.resize == null && !this.isMacResizing && !this.isUserMoving && window.getBounds().width != width) {
+        if (this.resize == null && !this.isUserMoving && this.getPanelBounds(window).width != width) {
             let height: number = Math.ceil(this.contentHeight * (width / LAYOUT_WIDTH));
             let kept: Rectangle = this.keepOnScreen(getResizedBounds(this.describeResize(window, ""), width, height));
 
             this.stopGlide();
             this.stopEasing();
-            window.setBounds(kept);
+            this.setPanelBounds(window, kept);
 
             if (this.userPosition != null) {
                 this.userPosition = { x: kept.x, y: kept.y };
@@ -473,20 +526,33 @@ export class UsageWindow {
         if (this.resize != null && this.window != null && !this.window.isDestroyed()) {
             let height: number = Math.ceil(this.contentHeight * (width / LAYOUT_WIDTH));
 
-            this.window.setBounds(getResizedBounds(this.resize, width, height));
+            if (process.platform != "darwin") {
+                this.setPanelBounds(this.window, getResizedBounds(this.resize, width, height));
+            }
+            else if (this.heldBounds != null) {
+                this.heldBounds = getResizedBounds(this.resize, width, height);
+                this.window.webContents.send("mcu:resize-width", width);
+            }
         }
     }
 
     private endResize(): void {
         if (this.resize != null && this.window != null && !this.window.isDestroyed()) {
             this.resize = null;
+
+            if (this.heldBounds != null) {
+                this.setPanelBounds(this.window, this.heldBounds);
+                this.heldBounds = null;
+            }
+
+            this.window.webContents.send("mcu:resize-release");
             this.keepSize(this.window);
         }
     }
 
     // Keeps the new size; a snapped panel is still in its corner, and one over the tray icon still opens there
     private keepSize(window: BrowserWindow): void {
-        let bounds: Rectangle = window.getBounds();
+        let bounds: Rectangle = this.getPanelBounds(window);
 
         applySettingChanges(this.core, { panelWidth: bounds.width });
 
@@ -504,53 +570,29 @@ export class UsageWindow {
 
     // ********** Resizing on a Mac **********
 
-    // A Mac draws the window and the page together only while the system itself does the resizing. Setting the size
-    // from here instead makes the panel jitter and flash, so there the system gets the panel's shape and limits
-    private applyMacResizing(window: BrowserWindow): void {
-        let settings: Settings = this.core.getSettings();
+    // A Mac can't keep the window and the page in step while the window's size changes, which shows as jitter and
+    // flashes. So the see-through window grows once, to the widest the panel can get, and only the page resizes until
+    // it's let go. The page first has to hold its size, or it would grow along with the window
+    private holdPage(window: BrowserWindow, resize: PanelResize): void {
+        window.webContents.send("mcu:resize-hold", {
+            width: resize.startBounds.width,
+            isRightFixed: getIsRightFixed(resize),
+            isBottomFixed: getIsBottomFixed(resize)
+        });
+    }
 
-        if (process.platform == "darwin" && !this.isMacResizing) {
-            window.setMinimumSize(settings.panelMinWidth, MAC_MIN_HEIGHT);
-            window.setMaximumSize(settings.panelMaxWidth, MAC_MAX_HEIGHT);
-            window.setAspectRatio(LAYOUT_WIDTH / this.contentHeight);
+    private growWindow(): void {
+        if (this.resize != null && this.window != null && !this.window.isDestroyed()) {
+            let start: Rectangle = this.resize.startBounds;
+            let width: number = Math.max(Math.ceil(getWidestFit(this.resize)), this.resize.minWidth, start.width);
+            let height: number = Math.ceil(this.contentHeight * (width / LAYOUT_WIDTH));
 
-            if (window.isResizable() == settings.isPanelSizeLocked) {
-                window.setResizable(!settings.isPanelSizeLocked);
-            }
+            this.heldBounds = this.heldBounds ?? start;
+            this.setPanelBounds(this.window, getResizedBounds(this.resize, width, height));
         }
     }
 
-    // A press on the edge is the system's, not the start of a move
-    private startMacResize(): void {
-        if (!this.isMacResizing) {
-            this.isMacResizing = true;
-            this.isUserMoving = false;
-            this.move = null;
-            this.stopGlide();
-            this.stopEasing();
-        }
-    }
-
-    // The system lets the panel go past the screen's edges and out of its corner, so it's put right once let go
-    private endMacResize(window: BrowserWindow): void {
-        let bounds: Rectangle = window.getBounds();
-        let area: Rectangle = screen.getDisplayMatching(bounds).workArea;
-        let tallest: number = Math.floor((area.height / this.contentHeight) * LAYOUT_WIDTH);
-        let width: number = Math.min(bounds.width, tallest);
-        let height: number = Math.ceil(this.contentHeight * (width / LAYOUT_WIDTH));
-        let kept: Rectangle = this.keepOnScreen({ x: bounds.x, y: bounds.y, width: width, height: height });
-
-        this.isMacResizing = false;
-
-        if (this.isSnapped) {
-            let corner: PanelPosition = this.getCornerPosition(window, width, height);
-
-            kept = { x: corner.x, y: corner.y, width: width, height: height };
-        }
-
-        window.setBounds(kept);
-        this.keepSize(window);
-    }
+    // ********** Layers **********
 
     // Above other windows unless it's pinned with that option off
     private applyLayer(window: BrowserWindow): void {
@@ -625,9 +667,13 @@ export class UsageWindow {
     public sendData(): void {
         if (this.window != null && !this.window.isDestroyed()) {
             this.applyLayer(this.window);
-            this.applyMacResizing(this.window);
             this.applySavedSize(this.window);
-            this.window.setBackgroundColor(getThemeBackground(this.core.getSettings().theme));
+
+            // A Mac's window is see-through, and the page draws the color
+            if (process.platform != "darwin") {
+                this.window.setBackgroundColor(getThemeBackground(this.core.getSettings().theme));
+            }
+
             this.window.webContents.send("mcu:panel", this.buildData());
         }
     }
@@ -644,15 +690,20 @@ export class UsageWindow {
     private createWindow(): BrowserWindow {
         let macOptions: BrowserWindowConstructorOptions = {};
 
-        // A panel can float over a fullscreen app without taking its place in front
+        // A panel can float over a fullscreen app without taking its place in front. The last option lets the room
+        // around it reach past the screen's edges, such as under the menu bar, so the panel itself can sit flush
         if (process.platform == "darwin") {
-            macOptions = { type: "panel" };
+            macOptions = {
+                type: "panel",
+                transparent: true,
+                backgroundColor: "#00000000",
+                enableLargerThanScreen: true
+            };
         }
 
         let window: BrowserWindow = new BrowserWindow({
-            ...macOptions,
-            width: this.core.getSettings().panelWidth,
-            height: START_HEIGHT,
+            width: this.core.getSettings().panelWidth + (this.getRoom() * 2),
+            height: START_HEIGHT + (this.getRoom() * 2),
             show: false,
             frame: false,
             // No frame from Windows at all: it draws its own line just outside the panel's outline, and its shadow
@@ -660,8 +711,7 @@ export class UsageWindow {
             thickFrame: false,
             roundedCorners: false,
             hasShadow: false,
-            // Only a Mac's own resizing is used: see applyMacResizing
-            resizable: process.platform == "darwin",
+            resizable: false,
             movable: true,
             minimizable: false,
             maximizable: false,
@@ -670,6 +720,7 @@ export class UsageWindow {
             alwaysOnTop: true,
             backgroundColor: getThemeBackground(this.core.getSettings().theme),
             title: "My Claude Usage",
+            ...macOptions,
             webPreferences: {
                 preload: this.preloadPath,
                 contextIsolation: true,
@@ -692,11 +743,6 @@ export class UsageWindow {
             window.on("moved", () => this.settleMove(window));
         }
 
-        if (process.platform == "darwin") {
-            window.on("will-resize", () => this.startMacResize());
-            window.on("resized", () => this.endMacResize(window));
-        }
-
         window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
         window.webContents.on("will-navigate", (event) => event.preventDefault());
         loadThemedPage(window, this.pagePath, this.core.getSettings().theme);
@@ -707,10 +753,10 @@ export class UsageWindow {
     // shows the taskbar's edge under it
     private placeNear(trayBounds: Rectangle): void {
         let window: BrowserWindow = this.window!;
-        let size: number[] = window.getSize();
+        let size: Rectangle = this.getPanelBounds(window);
         let area: Rectangle = screen.getDisplayNearestPoint({ x: trayBounds.x, y: trayBounds.y }).workArea;
-        let x: number = Math.round(trayBounds.x + (trayBounds.width / 2) - (size[0]! / 2));
-        let y: number = area.y + area.height - size[1]!;
+        let x: number = Math.round(trayBounds.x + (trayBounds.width / 2) - (size.width / 2));
+        let y: number = area.y + area.height - size.height;
 
         this.isBelowTray = trayBounds.y < area.y + (area.height / 2);
 
@@ -718,19 +764,19 @@ export class UsageWindow {
             y = area.y;
         }
 
-        x = Math.min(Math.max(x, area.x), area.x + area.width - size[0]!);
-        window.setPosition(x, y);
+        x = Math.min(Math.max(x, area.x), area.x + area.width - size.width);
+        this.setPanelPosition(window, x, y);
     }
 
     // Back where the user left it, kept inside the screen in case the displays changed
     private placeAtUserPosition(position: PanelPosition): void {
         let window: BrowserWindow = this.window!;
-        let size: number[] = window.getSize();
+        let size: Rectangle = this.getPanelBounds(window);
         let area: Rectangle = screen.getDisplayNearestPoint(position).workArea;
-        let x: number = Math.min(Math.max(position.x, area.x), area.x + area.width - size[0]!);
-        let y: number = Math.min(Math.max(position.y, area.y), area.y + area.height - size[1]!);
+        let x: number = Math.min(Math.max(position.x, area.x), area.x + area.width - size.width);
+        let y: number = Math.min(Math.max(position.y, area.y), area.y + area.height - size.height);
 
-        window.setPosition(x, y);
+        this.setPanelPosition(window, x, y);
     }
 
     private resizeTimer: NodeJS.Timeout | null = null;
@@ -750,7 +796,7 @@ export class UsageWindow {
 
     // Next to the tray, or pinned in a bottom corner, the bottom edge stays put; otherwise the top edge does
     private applyHeight(window: BrowserWindow, height: number): void {
-        let bounds: Rectangle = window.getBounds();
+        let bounds: Rectangle = this.getPanelBounds(window);
         let top: number = bounds.y + bounds.height - height;
         let isBottomAnchored: boolean = (this.userPosition == null && !this.isBelowTray)
             || (this.core.getSettings().isPanelPinned && this.isAtBottomCorner);
@@ -763,17 +809,19 @@ export class UsageWindow {
         if (this.core.getSettings().isPanelPinned && this.isSnapped && this.snapTimer == null) {
             let corner: PanelPosition = this.getCornerPosition(window, bounds.width, height);
 
-            window.setBounds({ x: corner.x, y: corner.y, width: bounds.width, height: height });
+            this.setPanelBounds(window, { x: corner.x, y: corner.y, width: bounds.width, height: height });
         }
         else {
-            window.setBounds(this.keepOnScreen({ x: bounds.x, y: top, width: bounds.width, height: height }));
+            let next: Rectangle = { x: bounds.x, y: top, width: bounds.width, height: height };
+
+            this.setPanelBounds(window, this.keepOnScreen(next));
         }
     }
 
     // While the panel is open, a change in height (such as Fable shown or hidden) eases in at the fade's speed;
     // opening, and reduced motion, set it at once
     private getScale(window: BrowserWindow): number {
-        return window.getBounds().width / LAYOUT_WIDTH;
+        return this.getPanelBounds(window).width / LAYOUT_WIDTH;
     }
 
     // A rectangle moved as little as needed to lie wholly inside the work area of the screen holding most of it
@@ -789,22 +837,25 @@ export class UsageWindow {
     private setHeight(height: unknown): void {
         if (this.window != null && typeof height === "number" && height > 0 && height < 2000) {
             let window: BrowserWindow = this.window;
-            let from: number = window.getBounds().height;
+            let from: number = this.getPanelBounds(window).height;
             let to: number = Math.ceil(height * this.getScale(window));
             let start: number = Date.now();
             let isEased: boolean = window.isVisible() && !this.isClosing && !this.isOpening && this.resize == null
                 && !systemPreferences.getAnimationSettings().prefersReducedMotion;
 
+            let isTaller: boolean = height > this.contentHeight + 1;
+
             this.contentHeight = height;
             this.stopEasing();
-            this.applyMacResizing(window);
 
             // While the panel is being dragged, its height waits until it's let go
-            if (this.isMacResizing) {
-                this.stopEasing();
-            }
-            else if (this.resize != null) {
-                this.applyResize(window.getBounds().width);
+            if (this.resize != null) {
+                this.applyResize(this.getPanelBounds(window).width);
+
+                // Numbers that arrive in the middle of a resize can make the panel taller than its grown window
+                if (this.heldBounds != null && isTaller) {
+                    this.growWindow();
+                }
             }
             else if (this.isUserMoving) {
                 this.stopEasing();
@@ -893,8 +944,9 @@ export class UsageWindow {
         else {
             let window: BrowserWindow = this.window;
 
+            // Closed in the middle of a resize, it never heard the end of it
+            this.endResize();
             this.isClosing = false;
-            this.isMacResizing = false;
 
             if (this.userPosition != null) {
                 this.placeAtUserPosition(this.userPosition);

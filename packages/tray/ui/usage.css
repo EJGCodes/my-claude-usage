@@ -1,6 +1,9 @@
 /* ********** Panel ********** */
 
 body {
+    /* See-through room around the panel, which only a Mac's window has: MAC_ROOM in usage.ts and usage-window.ts */
+    --room: 0rem;
+
     min-height: 100vh;
 
     user-select: none;
@@ -25,7 +28,7 @@ html {
 }
 
 /* The outline is drawn on the window's own edge rather than the content's, so the two are never a pixel apart */
-body::after {
+.frame::after {
     position: fixed;
     inset: 0;
 
@@ -33,6 +36,39 @@ body::after {
 
     content: "";
     pointer-events: none;
+}
+
+/* On a Mac the window is see-through and a little bigger than the panel, so the frame draws the color, and its resize
+   edges reach outside the panel: see holdPage in usage-window.ts */
+.is-mac {
+    --room: 0.625rem;
+
+    background: transparent;
+}
+
+html:has(> .is-mac) {
+    background: transparent;
+}
+
+.is-mac .frame {
+    position: fixed;
+    inset: var(--room);
+
+    overflow: clip;
+
+    background: var(--background);
+
+    transition: background-color 200ms ease-out;
+}
+
+.is-mac .frame::after {
+    position: absolute;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .is-mac .frame {
+        transition: none;
+    }
 }
 
 /* Edges and corners to resize the panel by, just inside it so they're always on screen */
@@ -49,7 +85,7 @@ body::after {
     right: 0;
     left: 0;
 
-    height: 0.5rem;
+    height: calc(0.5rem + var(--room));
 
     cursor: ns-resize;
 }
@@ -59,7 +95,7 @@ body::after {
     top: 0;
     bottom: 0;
 
-    width: 0.5rem;
+    width: calc(0.5rem + var(--room));
 
     cursor: ew-resize;
 }
@@ -81,8 +117,8 @@ body::after {
 }
 
 [data-resize*="-"] {
-    width: 1.25rem;
-    height: 1.25rem;
+    width: calc(1.25rem + var(--room));
+    height: calc(1.25rem + var(--room));
 }
 
 [data-resize="top-left"],
@@ -95,10 +131,8 @@ body::after {
     cursor: nesw-resize;
 }
 
-/* Locked in Settings, the size stays as it is. A Mac has its own resize edges: see applyMacResizing in
-   usage-window.ts */
-.is-locked .resize-edge,
-.is-mac .resize-edge {
+/* Locked in Settings, the size stays as it is */
+.is-locked .resize-edge {
     display: none;
 }
 
@@ -326,23 +360,23 @@ body:not(.is-using-keyboard) :focus-visible {
     display: none;
 }
 
-.edge-top::after {
+.edge-top .frame::after {
     border-top-width: 0;
 }
 
-.edge-bottom::after {
+.edge-bottom .frame::after {
     border-bottom-width: 0;
 }
 
-.edge-left::after {
+.edge-left .frame::after {
     border-left-width: 0;
 }
 
-.edge-right::after {
+.edge-right .frame::after {
     border-right-width: 0;
 }
 
-.is-snapped::after {
+.is-snapped .frame::after {
     border-width: 0;
 }
 

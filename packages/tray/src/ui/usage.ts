@@ -24,6 +24,13 @@ type PanelData = {
     theme: string;
 };
 
+// The panel's size while it's resized on a Mac, inside a window bigger than it, and the sides that stay put
+type Hold = {
+    width: number;
+    isRightFixed: boolean;
+    isBottomFixed: boolean;
+};
+
 type Bridge = {
     onPanel: (listener: (data: PanelData) => void) => void;
     ready: () => void;
@@ -36,6 +43,9 @@ type Bridge = {
     followMove: () => void;
     endMove: () => void;
     startResize: (side: string) => void;
+    onResizeHold: (listener: (hold: Hold) => void) => void;
+    onResizeWidth: (listener: (width: number) => void) => void;
+    onResizeRelease: (listener: () => void) => void;
     moveResize: () => void;
     endResize: () => void;
     setHeight: (height: number) => void;
@@ -52,12 +62,38 @@ const COPIED_TIME = 2000;
 // The width the panel is laid out at, as in usage.css and usage-window.ts
 const LAYOUT_WIDTH = 340;
 
-function getScale(): number {
-    return window.innerWidth / LAYOUT_WIDTH;
-}
+// The see-through room around the panel on a Mac, as in usage.css and usage-window.ts
+const MAC_ROOM = 10;
+
+// How long a let go panel waits for its window to shrink around it, in case it never hears
+const RELEASE_WAIT = 500;
+
+let hold: Hold | null = null;
+let isReleasing: boolean = false;
 
 function getElement(id: string): HTMLElement {
     return document.getElementById(id)!;
+}
+
+// The width the window gives the panel
+function getWindowWidth(): number {
+    let width: number = window.innerWidth;
+
+    if (getIsMac()) {
+        width = window.innerWidth - (MAC_ROOM * 2);
+    }
+
+    return width;
+}
+
+function getScale(): number {
+    let width: number = getWindowWidth();
+
+    if (hold != null) {
+        width = hold.width;
+    }
+
+    return width / LAYOUT_WIDTH;
 }
 
 // ********** Limits **********
@@ -284,6 +320,71 @@ function applyScale(): void {
     getElement("panel").style.zoom = String(getScale());
 }
 
+// ********** Resizing on a Mac **********
+
+// Keeps the panel at this size against the sides that stay put, whatever size its window is: see holdPage in
+// usage-window.ts
+function applyHold(): void {
+    let frame: HTMLElement = getElement("frame");
+
+    frame.removeAttribute("style");
+
+    if (hold != null) {
+        frame.style.width = `${hold.width}px`;
+
+        if (hold.isRightFixed) {
+            frame.style.left = "auto";
+        }
+        else {
+            frame.style.right = "auto";
+        }
+
+        if (hold.isBottomFixed) {
+            frame.style.top = "auto";
+        }
+        else {
+            frame.style.bottom = "auto";
+        }
+    }
+
+    applyScale();
+}
+
+function setHoldWidth(width: number): void {
+    if (hold != null) {
+        hold.width = width;
+        applyHold();
+    }
+}
+
+function dropHold(): void {
+    hold = null;
+    isReleasing = false;
+    applyHold();
+}
+
+// Once the window is the panel's size again the panel fills it as before; any sooner and it would show at the bigger
+// window's size for a moment
+function tryDropHold(): void {
+    if (hold != null && isReleasing && Math.abs(getWindowWidth() - hold.width) <= 1) {
+        dropHold();
+    }
+}
+
+function releaseHold(): void {
+    let released: Hold | null = hold;
+
+    isReleasing = hold != null;
+    tryDropHold();
+    window.setTimeout(() => {
+        if (hold != null && hold == released) {
+            dropHold();
+        }
+    }, RELEASE_WAIT);
+}
+
+// ********** Dragging **********
+
 type Drag = {
     onStart: () => void;
     onMove: () => void;
@@ -416,7 +517,10 @@ getElement("fableSwitch").addEventListener("change", (event) => {
 getElement("themeToggle").addEventListener("click", () => toggleTheme());
 // The content reflows as the panel is made wider or narrower, so its height is reported whenever it changes
 new ResizeObserver(() => fitWindow()).observe(getElement("panel"));
-window.addEventListener("resize", () => applyScale());
+window.addEventListener("resize", () => {
+    tryDropHold();
+    applyScale();
+});
 applyScale();
 attachResizeEdges();
 attachFocusRings();
@@ -425,5 +529,12 @@ if (getIsMac()) {
     attachMacDrag();
 }
 
+bridge.onResizeHold((next) => {
+    hold = next;
+    isReleasing = false;
+    applyHold();
+});
+bridge.onResizeWidth((width) => setHoldWidth(width));
+bridge.onResizeRelease(() => releaseHold());
 bridge.onPanel((data) => render(data));
 bridge.ready();

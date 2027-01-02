@@ -1,6 +1,6 @@
 // Runs the real usage panel and menu with made-up numbers and checks how they behave, mostly for Macs, since the app
-// is written on Windows. GitHub's Mac runs it on every Mac build; on Windows it checks the Mac way of dragging.
-// Run with: npx electron scripts/check-panel.mjs <folder for pictures>
+// is written on Windows. GitHub's Mac runs it on every Mac build; on Windows it checks the Mac's way too, or Windows'
+// own with PANEL_WAY=windows. Run with: npx electron scripts/check-panel.mjs <folder for pictures>
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -11,9 +11,12 @@ import sharp from "sharp";
 
 const IS_MAC = process.platform == "darwin";
 const OUT_DIR = path.resolve(process.argv.at(-1));
+
+// Whether the panel works as on a Mac, which it can be made to do on Windows too
+const IS_MAC_WAY = IS_MAC || process.env.PANEL_WAY != "windows";
+
 const PINK = [255, 0, 255];
 const PANEL_DARK = [25, 25, 25];
-const WHITE = [255, 255, 255];
 
 let failures = 0;
 
@@ -54,7 +57,7 @@ function wait(time) {
 app.setPath("userData", path.join(OUT_DIR, "data"));
 
 // Set before the app's own code loads, so on Windows it takes the Mac's way of dragging
-if (!IS_MAC) {
+if (!IS_MAC && IS_MAC_WAY) {
     Object.defineProperty(process, "platform", { value: "darwin" });
 }
 
@@ -98,10 +101,30 @@ const core = {
 
 // ********** Using the Panel **********
 
+// The see-through room a Mac's window has around the panel: MAC_ROOM in usage-window.ts
+function getRoom() {
+    let room = 0;
+
+    if (IS_MAC_WAY) {
+        room = 10;
+    }
+
+    return room;
+}
+
+// The panel the user sees, without that room
+function getPanel(window) {
+    let bounds = window.getBounds();
+    let room = getRoom();
+
+    return { x: bounds.x + room, y: bounds.y + room, width: bounds.width - (room * 2),
+             height: bounds.height - (room * 2) };
+}
+
 // The pointer's place on the screen is made up, so the check never touches the real mouse
 let cursor = { x: 0, y: 0 };
 
-async function drag(window, x, y, moveX, moveY) {
+async function drag(window, x, y, moveX, moveY, onStep) {
     let bounds = window.getBounds();
     let sent = (type) => window.webContents.sendInputEvent({ type, x, y, button: "left", clickCount: 1,
                                                               modifiers: ["leftButtonDown"] });
@@ -114,6 +137,7 @@ async function drag(window, x, y, moveX, moveY) {
         cursor = { x: bounds.x + x + ((moveX * i) / 15), y: bounds.y + y + ((moveY * i) / 15) };
         sent("mouseMove");
         await wait(20);
+        await onStep?.();
     }
 
     sent("mouseUp");
@@ -124,9 +148,7 @@ async function drag(window, x, y, moveX, moveY) {
 async function getFit(window) {
     let code = "document.getElementById('panel').getBoundingClientRect().height";
     let content = await window.webContents.executeJavaScript(code);
-    let height = window.getBounds().height;
-
-    let width = window.getBounds().width;
+    let { width, height } = getPanel(window);
 
     return { isGood: Math.abs(height - content) <= 1.5 && width == settings.panelWidth,
              details: `window ${height}, content ${content.toFixed(1)}, width ${width} of ${settings.panelWidth}` };
@@ -137,42 +159,69 @@ async function click(window, id) {
     await wait(700);
 }
 
-// Windows' way, by the page's own edges
-async function checkPageResize(window) {
-    let start = window.getBounds();
+// Where the panel is drawn on the screen, which on a Mac isn't the same as its window
+async function getDrawn(window) {
+    let code = `(() => {
+        let box = document.getElementById("frame").getBoundingClientRect();
+        let panel = document.getElementById("panel").getBoundingClientRect();
+        return [box.left, box.top, box.right, box.bottom, panel.width];
+    })()`;
+    let bounds = window.getBounds();
+    let [left, top, right, bottom, content] = await window.webContents.executeJavaScript(code);
 
-    Object.defineProperty(process, "platform", { value: "win32" });
-    await window.webContents.executeJavaScript("document.body.classList.remove('is-mac')");
-    await drag(window, start.width - 4, start.height - 4, 60, 30);
-    Object.defineProperty(process, "platform", { value: "darwin" });
-    await window.webContents.executeJavaScript("document.body.classList.add('is-mac')");
-
-    let grown = window.getBounds();
-    let fit = await getFit(window);
-
-    report("Resizing from a corner", grown.width == start.width + 60 && fit.isGood,
-           `${start.width} to ${grown.width} wide; ${fit.details}`, true);
+    return { left: bounds.x + left, top: bounds.y + top, right: bounds.x + right, bottom: bounds.y + bottom,
+             width: right - left, content };
 }
 
-// The Mac's way, as far as it can be tried elsewhere: the system sizes the window, past the screen's bottom, and lets
-// go
-async function checkMacResizeEnd(window) {
-    let start = window.getBounds();
-    let area = screen.getDisplayMatching(start).workArea;
+// Drags an edge or corner with a made-up pointer, pressed this far outside the panel, looking at every step
+async function checkPageResize(window, side, outside, moveX) {
+    let start = getPanel(window);
+    let room = getRoom();
+    let before = await getDrawn(window);
+    let isLeft = side.includes("left");
+    let x = start.width + room - 1 + outside;
+    let y = room + 200;
+    let widest = before.width;
+    let moved = 0;
+    let backward = 0;
+    let isFollowed = true;
 
-    window.emit("will-resize", {}, start, { edge: "right" });
-    window.setBounds({ x: start.x, y: area.y + area.height - 200, width: start.width - 50,
-                       height: start.height - 40 });
-    await wait(300);
-    window.emit("resized");
-    await wait(600);
+    if (isLeft) {
+        x = room - outside;
+    }
 
-    let end = window.getBounds();
+    if (side.includes("bottom")) {
+        y = start.height + room - 1 + outside;
+    }
+
+    await drag(window, x, y, moveX, 0, async () => {
+        let now = await getDrawn(window);
+        let still = Math.abs(now.left - before.left);
+
+        if (isLeft) {
+            still = Math.abs(now.right - before.right);
+        }
+
+        if (now.width < widest - 0.5) {
+            backward += 1;
+        }
+
+        widest = Math.max(widest, now.width);
+        moved = Math.max(moved, still, Math.abs(now.top - before.top));
+        isFollowed = isFollowed && Math.abs(now.content - now.width) < 1;
+    });
+
+    let end = getPanel(window);
+    let after = await getDrawn(window);
     let fit = await getFit(window);
-    let isInside = end.y >= area.y && end.y + end.height <= area.y + area.height;
+    let isKept = Math.abs(after.left - end.x) < 1 && Math.abs(after.top - end.y) < 1
+        && Math.abs(after.width - end.width) < 1;
 
-    report("Letting go past the screen's edge", isInside && fit.isGood && end.width == start.width - 50,
-           `bottom at ${end.y + end.height} of ${area.y + area.height}; ${fit.details}`, true);
+    report(`Resizing by the ${side}, pressed ${outside} outside`,
+           end.width == start.width + Math.abs(moveX) && fit.isGood && moved <= 1 && backward == 0 && isFollowed
+               && isKept,
+           `${start.width} to ${end.width} wide; ${fit.details}; other edges moved up to ${moved.toFixed(1)}, `
+               + `${backward} steps backward; page follows: ${isFollowed}; settled: ${isKept}`, true);
 }
 
 async function checkUse(window) {
@@ -192,18 +241,27 @@ async function checkUse(window) {
     fit = await getFit(window);
     report("Showing Fable fits again", fit.isGood, fit.details, true);
 
-    await drag(window, 150, 24, 90, 40);
-    let moved = window.getBounds();
-    report("Dragging moves the panel", moved.x - start.x == 90 && moved.y - start.y == 40,
-           `moved ${moved.x - start.x}, ${moved.y - start.y} of 90, 40`, true);
+    // Windows itself does the dragging there
+    if (IS_MAC_WAY) {
+        await drag(window, 150, 34, 90, 40);
+        let moved = window.getBounds();
+        report("Dragging moves the panel", moved.x - start.x == 90 && moved.y - start.y == 40,
+               `moved ${moved.x - start.x}, ${moved.y - start.y} of 90, 40`, true);
+    }
 
     if (IS_MAC) {
-        await checkMacResize(window, "inside", -1, 60);
-        await checkMacResize(window, "outside", 2, -40);
+        await checkMacResize(window, "right", 0, 50);
+        await checkMacResize(window, "left", 4, 30);
+        await checkMacResize(window, "right", 5, -60);
+    }
+    else if (IS_MAC_WAY) {
+        await checkPageResize(window, "right", 5, 30);
+        await checkPageResize(window, "left", 5, -30);
+        await checkPageResize(window, "bottom-right", 3, 20);
     }
     else {
-        await checkPageResize(window);
-        await checkMacResizeEnd(window);
+        await checkPageResize(window, "right", 0, 30);
+        await checkPageResize(window, "bottom-right", 0, 20);
     }
 
     await click(window, "fableSwitch");
@@ -270,66 +328,108 @@ function dragPointer(x, y, moveX, moveY) {
                                              ...[x, y, moveX, moveY].map(String)]);
 }
 
-// Drags the right edge, pressed this far from it. The other edges have to stay put, the width may only go one way, and
-// the panel has to be drawn all the way through
-async function checkMacResize(window, place, offset, moveX) {
-    let start = window.getBounds();
-    let seen = [];
-    let files = [];
-    let note = () => seen.push(window.getBounds());
+// The panel's edges in a picture of this part of the screen, in points, with pink all around it
+async function measure(file, region) {
+    let { data, info } = await sharp(file).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    let scale = info.width / region.width;
+    let box = { left: info.width, right: -1, top: info.height };
 
-    core.updateSettings({ theme: "light" });
-    await wait(500);
-    window.on("resize", note);
+    for (let y = 0; y < info.height; y++) {
+        for (let x = 0; x < info.width; x++) {
+            let at = ((y * info.width) + x) * 3;
+            let difference = Math.abs(data[at] - data[0]) + Math.abs(data[at + 1] - data[1])
+                + Math.abs(data[at + 2] - data[2]);
 
-    let pressX = start.x + start.width + offset;
-    let dragging = dragPointer(pressX, start.y + 200, moveX, 0);
-
-    await wait(700);
-
-    for (let i = 1; i <= 5; i++) {
-        files.push(await takePicture(`1-resizing-${place}-${i}`));
-        await wait(150);
+            if (difference > 90) {
+                box.left = Math.min(box.left, x);
+                box.right = Math.max(box.right, x);
+                box.top = Math.min(box.top, y);
+            }
+        }
     }
 
-    let problem = await dragging.then(() => "none", (error) => String(error.stderr).trim());
+    return { left: box.left / scale, right: (box.right + 1) / scale, top: box.top / scale };
+}
+
+function getRange(values) {
+    return Math.max(...values) - Math.min(...values);
+}
+
+// Drags an edge with the real pointer, pressed this far outside the panel, and measures the panel in pictures taken
+// all the while. The other edges have to stay put, the width may only go one way, and nothing may flash
+async function checkMacResize(window, side, outside, change) {
+    let start = getPanel(window);
+    let region = { x: start.x - 90, y: start.y - 5, width: start.width + 180, height: 400 };
+    let back = new BrowserWindow({ x: region.x - 40, y: region.y - 5, width: region.width + 80, height: 560,
+                                   frame: false, show: false, hasShadow: false, backgroundColor: "#ff00ff" });
+    let place = [region.x, region.y, region.width, region.height].join(",");
+    let pressX = start.x + start.width - 1 + outside;
+    let moveX = change;
+    let files = [];
+    let isDone = false;
+    let backward = 0;
+
+    if (side == "left") {
+        pressX = start.x - outside;
+        moveX = -change;
+    }
+
+    back.showInactive();
+    core.updateSettings({ theme: "light" });
+    await wait(700);
+
+    let dragging = dragPointer(pressX, start.y + 200, moveX, 0).then(() => "none", (error) => {
+        return String(error.stderr).trim();
+    });
+
+    dragging.then(() => {
+        isDone = true;
+    });
+
+    while (!isDone) {
+        let file = path.join(OUT_DIR, `1-resizing-${side}-${files.length}.png`);
+
+        await promisify(execFile)("screencapture", ["-x", "-R", place, file]);
+        files.push(file);
+    }
+
+    let problem = await dragging;
 
     await wait(1000);
-    window.off("resize", note);
 
     let pointer = getRealCursor();
     let isPointerMoved = Math.abs(pointer.x - (pressX + moveX)) < 6;
-    let backward = 0;
-    let drift = 0;
-    let drawn = 0;
-
-    for (let i = 0; i < seen.length; i++) {
-        if (i > 0 && (seen[i].width - seen[i - 1].width) * moveX < 0) {
-            backward += 1;
-        }
-
-        drift = Math.max(drift, Math.abs(seen[i].x - start.x), Math.abs(seen[i].y - start.y));
-    }
+    let seen = [];
 
     for (let i = 0; i < files.length; i++) {
-        if (await getShows(files[i], start.x + 10, start.y + 120, WHITE)) {
-            drawn += 1;
+        seen.push(await measure(files[i], region));
+    }
+
+    let widths = seen.map((item) => item.right - item.left);
+    let still = seen.map((item) => item.left);
+
+    if (side == "left") {
+        still = seen.map((item) => item.right);
+    }
+
+    for (let i = 1; i < widths.length; i++) {
+        if ((widths[i] - widths[i - 1]) * change < -0.6 * Math.abs(change)) {
+            backward += 1;
         }
     }
 
-    let end = window.getBounds();
+    let end = getPanel(window);
     let fit = await getFit(window);
+    let drift = Math.max(getRange(still), getRange(seen.map((item) => item.top)));
+    let isRightSize = Math.abs(end.width - start.width - change) <= 2 && fit.isGood;
+    let isSteady = seen.length > 10 && backward == 0 && drift <= 1;
 
     // Without the right to move the pointer, this machine can't say anything about resizing
-    report(`Real pointer moved (${place})`, isPointerMoved, `at ${pointer.x}, ${pointer.y}; problem: ${problem}`,
-           false);
-    report(`Resizing from ${place} the edge`, Math.abs(end.width - start.width - moveX) <= 6 && fit.isGood,
-           `${start.width} to ${end.width} wide in ${seen.length} steps; ${fit.details}`, isPointerMoved);
-    report(`Resizing is steady (${place})`, seen.length > 5 && backward == 0 && drift <= 1,
-           `${backward} steps backward, other edges moved up to ${drift}`, isPointerMoved);
-    report(`No flashes while resizing (${place})`, drawn == files.length,
-           `drawn in ${drawn} of ${files.length} pictures`,
-           isPointerMoved);
+    report(`Real drag of the ${side} edge, pressed ${outside} outside`, isPointerMoved && isRightSize && isSteady,
+           `pointer moved: ${isPointerMoved}, problem: ${problem}; ${start.width} to ${end.width} wide of `
+               + `${start.width + change}; ${seen.length} pictures, ${backward} backward, other edges moved up to `
+               + `${drift.toFixed(1)}; ${fit.details}`, isPointerMoved);
+    back.destroy();
     core.updateSettings({ theme: "dark" });
     await wait(500);
 }
@@ -337,7 +437,7 @@ async function checkMacResize(window, place, offset, moveX) {
 // Unpinned, the panel has to close when the desktop is clicked, and open again from the menu bar
 async function checkDesktopClick(window, blurListeners) {
     let area = screen.getPrimaryDisplay().workArea;
-    let bounds = window.getBounds();
+    let bounds = getPanel(window);
 
     for (let i = 0; i < blurListeners.length; i++) {
         window.on("blur", blurListeners[i]);
@@ -369,7 +469,7 @@ async function checkDesktopClick(window, blurListeners) {
 
 async function checkFullscreen(window) {
     let script = path.join(OUT_DIR, "fullscreen.mjs");
-    let bounds = window.getBounds();
+    let bounds = getPanel(window);
 
     fs.writeFileSync(script, `
         import { app, BrowserWindow } from "electron";
@@ -437,13 +537,8 @@ async function check() {
         app.setActivationPolicy("accessory");
     }
 
-    // Windows would hold every change of size to these, not only the user's as a Mac does, so they're left out there
+    // Only Macs have it
     if (!IS_MAC) {
-        for (let name of ["setMinimumSize", "setMaximumSize", "setAspectRatio"]) {
-            BrowserWindow.prototype[name] = () => null;
-        }
-
-        BrowserWindow.prototype.isResizable = () => true;
         BrowserWindow.prototype.isHiddenInMissionControl = () => !settings.isPanelPinned;
     }
 
@@ -456,11 +551,6 @@ async function check() {
     let blurListeners = window.listeners("blur");
 
     window.removeAllListeners("blur");
-
-    if (!IS_MAC) {
-        window.setResizable(false);
-        window.setBounds({ ...window.getBounds(), width: settings.panelWidth });
-    }
 
     await checkUse(window);
 

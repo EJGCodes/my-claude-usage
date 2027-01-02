@@ -15,6 +15,16 @@ contextBridge.exposeInMainWorld("mcu", {
     followMove: () => ipcRenderer.send("mcu:move-follow"),
     endMove: () => ipcRenderer.send("mcu:move-end"),
     startResize: (side: string) => ipcRenderer.send("mcu:resize-start", side),
+    onResizeHold: (listener: (hold: unknown) => void) => {
+        ipcRenderer.on("mcu:resize-hold", (_event: unknown, hold: unknown) => {
+            listener(hold);
+            ipcRenderer.send("mcu:resize-held");
+        });
+    },
+    onResizeWidth: (listener: (width: number) => void) => {
+        ipcRenderer.on("mcu:resize-width", (_event: unknown, width: number) => listener(width));
+    },
+    onResizeRelease: (listener: () => void) => ipcRenderer.on("mcu:resize-release", () => listener()),
     moveResize: () => ipcRenderer.send("mcu:resize-move"),
     endResize: () => ipcRenderer.send("mcu:resize-end"),
     setHeight: (height: number) => ipcRenderer.send("mcu:set-height", height),
