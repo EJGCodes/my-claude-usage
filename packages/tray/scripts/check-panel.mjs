@@ -91,7 +91,8 @@ const core = {
     }) }),
     getLatestReading: () => ({ limits: LIMITS }),
     getLoginRenewalStatus: () => "idle",
-    getHasUsedLimit: () => false
+    getHasUsedLimit: () => false,
+    getAccount: () => ({ email: "sample@example.com", plan: "max" })
 };
 
 // ********** Using the Panel **********
@@ -149,15 +150,15 @@ async function checkUse(window) {
     fit = await getFit(window);
     report("Showing Fable fits again", fit.isGood, fit.details, true);
 
-    await drag(window, 150, 24, 90, 60);
+    await drag(window, 150, 24, 90, 40);
     let moved = window.getBounds();
-    report("Dragging moves the panel", moved.x - start.x == 90 && moved.y - start.y == 60,
-           `moved ${moved.x - start.x}, ${moved.y - start.y} of 90, 60`, true);
+    report("Dragging moves the panel", moved.x - start.x == 90 && moved.y - start.y == 40,
+           `moved ${moved.x - start.x}, ${moved.y - start.y} of 90, 40`, true);
 
-    await drag(window, moved.width - 4, moved.height - 4, 80, 40);
+    await drag(window, moved.width - 4, moved.height - 4, 60, 30);
     let grown = window.getBounds();
     fit = await getFit(window);
-    report("Resizing from a corner", grown.width == moved.width + 80 && fit.isGood,
+    report("Resizing from a corner", grown.width == moved.width + 60 && fit.isGood,
            `${moved.width} to ${grown.width} wide; ${fit.details}`, true);
 
     await click(window, "pinButton");
@@ -235,8 +236,7 @@ async function checkFullscreen(window) {
     await wait(4500);
 }
 
-// A picture to look at; an open menu holds everything else up, so the picture is taken from outside
-async function takeMenuPicture() {
+function makeMenu() {
     let noUpdates = { getNewVersion: () => null, getIsAsking: () => false, checkNow: () => null,
                       openDownload: () => null };
     let menu = new TrayMenu(core, { getIsSignedIn: () => false }, path.resolve("assets", "tray.png"),
@@ -244,13 +244,17 @@ async function takeMenuPicture() {
                               updateCheck: noUpdates });
 
     menu.refresh();
-    await wait(1000);
-    let bounds = menu.getBounds();
-    report("Menu bar icon size", bounds.width >= 24 && bounds.height >= 20, `${bounds.width} by ${bounds.height}`,
-           false);
+    report("Menu builds", menu.menu.items.length > 8, `${menu.menu.items.length} items`, true);
+    return menu;
+}
 
+// A picture to look at; an open menu holds everything else up, so the picture is taken from outside
+async function takeMenuPicture(menu) {
+    let bounds = menu.getBounds();
     let picture = path.join(OUT_DIR, "4-menu.png");
 
+    report("Menu bar icon size", bounds.width >= 24 && bounds.height >= 20, `${bounds.width} by ${bounds.height}`,
+           false);
     spawn("sh", ["-c", `sleep 2; screencapture -x "${picture}"; sleep 1; kill -9 ${process.pid}`],
           { detached: true, stdio: "ignore" });
     fs.writeFileSync(path.join(OUT_DIR, "result.txt"), String(failures));
@@ -262,13 +266,16 @@ async function takeMenuPicture() {
 async function check() {
     fs.mkdirSync(OUT_DIR, { recursive: true });
 
-    // Away from the real pointer: passing over the panel, it would look like the made-up one had let go
+    // Near the top, since GitHub's Mac has a short screen and the panel won't go past its edges. Also away from the
+    // real pointer: passing over the panel, it would look like the made-up one had let go
     let area = screen.getPrimaryDisplay().workArea;
+    let x = area.x + 420;
 
-    if (screen.getCursorScreenPoint().x < area.width / 2) {
-        settings = mergeSettings({ ...settings, panelPosition: { x: area.width - 620, y: 160 } });
+    if (screen.getCursorScreenPoint().x < area.x + (area.width / 2)) {
+        x = Math.max(x, area.x + area.width - 620);
     }
 
+    settings = mergeSettings({ ...settings, panelPosition: { x: x, y: area.y + 10 } });
     screen.getCursorScreenPoint = () => ({ x: Math.round(cursor.x), y: Math.round(cursor.y) });
 
     // The installed app has no Dock icon; the plain Electron used here needs telling
@@ -285,10 +292,14 @@ async function check() {
     window.removeAllListeners("blur");
     await checkUse(window);
 
+    let menu = makeMenu();
+
+    await wait(1000);
+
     if (IS_MAC) {
         await checkDesktopClick(window);
         await checkFullscreen(window);
-        await takeMenuPicture();
+        await takeMenuPicture(menu);
     }
     else {
         app.exit(Math.min(failures, 1));
