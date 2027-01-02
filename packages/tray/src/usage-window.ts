@@ -42,8 +42,9 @@ const LAYOUT_WIDTH = 340;
 // just outside the panel still counts instead of landing on the desktop
 const MAC_ROOM = 10;
 
-// How long the panel and its stage both show while one takes over from the other on a Mac: a couple of frames
-const STAGE_WAIT = 34;
+// How long the panel and its stage both show while one takes over from the other on a Mac. Two frames weren't always
+// enough for the one on top to be on the screen, and for a moment there was no panel at all
+const STAGE_WAIT = 120;
 
 // What the stage is doing: see the part about resizing on a Mac
 const StageStep = {

@@ -12,10 +12,8 @@ import sharp from "sharp";
 const OUT_DIR = path.resolve(process.argv.at(-1));
 const ROOM = 10;
 const PAUSE = 0.7;
-const WAYS = {
-    app: "as the app does it",
-    slower: "with the panel and its stage showing together for longer"
-};
+// The same drags each time, since a flicker only shows in some of the pictures
+const ROUNDS = 3;
 
 for (let event of ["uncaughtException", "unhandledRejection"]) {
     process.on(event, (error) => {
@@ -61,23 +59,9 @@ const core = {
     getAccount: () => ({ email: "sample@example.com", plan: "max" })
 };
 
-// ********** Ways to Let Go **********
-
-function useWay(way) {
-    if (way == "slower") {
-        panel.setStageTimer = (next) => {
-            panel.stopStageTimer();
-            panel.stageTimer = setTimeout(() => {
-                panel.stageTimer = null;
-                next();
-            }, 120);
-        };
-    }
-}
-
 // ********** Dragging and Measuring **********
 
-// Every drag of a way in one go: [press x, press y, move x, move y] for each, with a pause after it
+// Every drag of a round in one go: [press x, press y, move x, move y] for each, with a pause after it
 const DRAG_SCRIPT = `
     ObjC.import("CoreGraphics");
 
@@ -164,7 +148,7 @@ async function findLeftover(file, region) {
     return { count, width: right - left + 1, height: bottom - top + 1 };
 }
 
-async function tryWay(way, window) {
+async function tryRound(round, window) {
     let bounds = window.getBounds();
     let start = { x: bounds.x + ROOM, y: bounds.y + ROOM, width: bounds.width - (ROOM * 2),
                   height: bounds.height - (ROOM * 2) };
@@ -201,7 +185,7 @@ async function tryWay(way, window) {
     });
 
     while (!isDone) {
-        let file = path.join(OUT_DIR, `${way}-${String(shots.length).padStart(3, "0")}.png`);
+        let file = path.join(OUT_DIR, `${round}-${String(shots.length).padStart(3, "0")}.png`);
 
         await takePicture(file, region);
         shots.push({ file, time: Date.now() });
@@ -217,11 +201,12 @@ async function tryWay(way, window) {
 
     for (let i = 0; i < shots.length; i++) {
         let { count, width, height } = await findLeftover(shots[i].file, region);
-        let isSize = Math.abs(height - (width * (start.height / start.width))) <= 3;
+        let isSize = width > 100 && Math.abs(height - (width * (start.height / start.width))) <= 3;
 
         widths.add(width);
 
-        // A strip as wide as the room joins onto the panel's width, and then the height no longer suits it
+        // A strip as wide as the room joins onto the panel's width, and then the height no longer suits it. With no
+        // panel at all, both are next to nothing
         if (count > 0 || !isSize) {
             bad += 1;
             badSince = badSince ?? shots[i].time;
@@ -237,7 +222,7 @@ async function tryWay(way, window) {
     let end = window.getBounds().width - (ROOM * 2);
     let isMoved = Math.min(...widths) <= start.width - 58 && end == start.width;
 
-    console.log(`::notice title=${way}::${WAYS[way]}. ${bad} bad of ${shots.length} pictures over ${drags.length} `
+    console.log(`::notice title=Round ${round}::${bad} bad of ${shots.length} pictures over ${drags.length} `
         + `drags; longest ${longest} ms; resized as asked: ${isMoved} (narrowest ${Math.min(...widths)}, end ${end}); `
         + `problem: ${problem}; seen: ${[...sizes].slice(0, 6).join(" ")}`);
 }
@@ -254,7 +239,7 @@ async function run() {
 
     back.showInactive();
 
-    for (let way of Object.keys(WAYS)) {
+    for (let round = 1; round <= ROUNDS; round++) {
         settings = mergeSettings({ theme: "light", panelPosition: { x: area.x + 360, y: area.y + 30 } });
         panel = new UsageWindow(core, path.resolve("."), () => null, () => true);
 
@@ -265,8 +250,7 @@ async function run() {
 
         // Stays open when the pointer clicks elsewhere
         window.removeAllListeners("blur");
-        useWay(way);
-        await tryWay(way, window);
+        await tryRound(round, window);
         window.destroy();
         panel.stage.destroy();
         panel = null;
